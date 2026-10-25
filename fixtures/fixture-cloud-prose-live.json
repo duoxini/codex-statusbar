@@ -1,0 +1,1711 @@
+{
+  "snapshots": [
+    {
+      "revision": 2,
+      "usage": null
+    },
+    {
+      "revision": 6,
+      "usage": null
+    },
+    {
+      "revision": 20,
+      "usage": null
+    },
+    {
+      "revision": 103,
+      "usage": {
+        "last": {
+          "cacheWriteInputTokens": 0,
+          "cachedInputTokens": 36096,
+          "inputTokens": 36707,
+          "outputTokens": 206,
+          "reasoningOutputTokens": 0,
+          "totalTokens": 36913
+        },
+        "modelContextWindow": 475000,
+        "total": {
+          "cacheWriteInputTokens": 0,
+          "cachedInputTokens": 36096,
+          "inputTokens": 72994,
+          "outputTokens": 402,
+          "reasoningOutputTokens": 0,
+          "totalTokens": 73396
+        }
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "revision": 3,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003"
+      ],
+      "structure": {
+        "params": {
+          "responsesapiClientMetadata": {},
+          "input": [
+            {
+              "type": "text",
+              "text_elements": []
+            }
+          ],
+          "model": null,
+          "effort": null,
+          "serviceTier": null,
+          "collaborationMode": {
+            "settings": {
+              "developer_instructions": null
+            }
+          },
+          "additionalContext": {
+            "codex_apps_open_page_instructions": {},
+            "codex_apps_open_page": {}
+          },
+          "sandboxPolicy": {
+            "type": "workspaceWrite",
+            "writableRoots": [
+              null
+            ],
+            "networkAccess": false,
+            "excludeTmpdirEnvVar": true,
+            "excludeSlashTmp": false
+          },
+          "permissions": null,
+          "runtimeWorkspaceRoots": [
+            null
+          ],
+          "outputSchema": null,
+          "attachments": [],
+          "commentAttachments": [],
+          "useAppServerPermissionDefault": true
+        },
+        "localMetadata": {
+          "fileAttachmentCount": 0
+        },
+        "mcpAppModelContextAttachments": [],
+        "turnId": null,
+        "status": "inProgress",
+        "turnStartedAtMs": 1792303124626,
+        "durationMs": null,
+        "finalAssistantStartedAtMs": null,
+        "error": null,
+        "diff": null,
+        "items": []
+      }
+    },
+    {
+      "revision": 3,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "islands",
+        0,
+        "entries",
+        1
+      ],
+      "structure": {}
+    },
+    {
+      "revision": 3,
+      "op": "replace",
+      "path": [
+        "threadRuntimeStatus"
+      ],
+      "structure": {
+        "type": "active",
+        "activeFlags": []
+      }
+    },
+    {
+      "revision": 3,
+      "op": "add",
+      "path": [
+        "latestTurnStartMessageId"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 3,
+      "op": "replace",
+      "path": [
+        "latestReasoningEffort"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 3,
+      "op": "replace",
+      "path": [
+        "latestCollaborationMode"
+      ],
+      "structure": {
+        "settings": {
+          "developer_instructions": null
+        }
+      }
+    },
+    {
+      "revision": 3,
+      "op": "replace",
+      "path": [
+        "currentPermissions"
+      ],
+      "structure": {
+        "activePermissionProfile": null,
+        "runtimeWorkspaceRoots": [
+          null
+        ],
+        "sandboxPolicy": {
+          "type": "workspaceWrite",
+          "writableRoots": [
+            null
+          ],
+          "networkAccess": false,
+          "excludeTmpdirEnvVar": true,
+          "excludeSlashTmp": false
+        }
+      }
+    },
+    {
+      "revision": 3,
+      "op": "replace",
+      "path": [
+        "updatedAt"
+      ],
+      "structure": 1792303124626
+    },
+    {
+      "revision": 3,
+      "op": "replace",
+      "path": [
+        "recencyAt"
+      ],
+      "structure": 1792303124626
+    },
+    {
+      "revision": 4,
+      "op": "replace",
+      "path": [
+        "threadRuntimeStatus"
+      ],
+      "structure": {
+        "activeFlags": [],
+        "type": "active"
+      }
+    },
+    {
+      "revision": 5,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "turnId"
+      ],
+      "structure": "00000000-0000-7000-8000-000000000001"
+    },
+    {
+      "revision": 5,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "hookRuns"
+      ],
+      "structure": []
+    },
+    {
+      "revision": 5,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "rootTurnId"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 5,
+      "op": "replace",
+      "path": [
+        "requests"
+      ],
+      "structure": []
+    },
+    {
+      "revision": 7,
+      "op": "replace",
+      "path": [
+        "environments"
+      ],
+      "structure": [
+        {
+          "runtimeWorkspaceRoots": [
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "revision": 7,
+      "op": "replace",
+      "path": [
+        "environmentSelectionEvidence"
+      ],
+      "structure": {
+        "updatedAt": 1792303124.626
+      }
+    },
+    {
+      "revision": 8,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        0
+      ],
+      "structure": {
+        "clientId": null,
+        "content": [
+          {
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "00000000-0000-7000-8000-000000000002",
+        "type": "userMessage"
+      }
+    },
+    {
+      "revision": 9,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        0
+      ],
+      "structure": {
+        "clientId": null,
+        "content": [
+          {
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "00000000-0000-7000-8000-000000000002",
+        "type": "userMessage"
+      }
+    },
+    {
+      "revision": 10,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1
+      ],
+      "structure": {
+        "delivery": null,
+        "id": "msg_0eb2ab17ed867030016ad46016f874819988067aedb0d1c2a4",
+        "memoryCitation": null,
+        "questions": null,
+        "type": "agentMessage"
+      }
+    },
+    {
+      "revision": 10,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "finalAssistantStartedAtMs"
+      ],
+      "structure": 1792303126978
+    },
+    {
+      "revision": 10,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "aeonAssistantMessageStartedAtMsById"
+      ],
+      "structure": {
+        "msg_0eb2ab17ed867030016ad46016f874819988067aedb0d1c2a4": 1792303126978
+      }
+    },
+    {
+      "revision": 10,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "firstTurnWorkItemStartedAtMs"
+      ],
+      "structure": 1792303127287
+    },
+    {
+      "revision": 11,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 12,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 13,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 14,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 15,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 16,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 17,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 18,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 19,
+      "op": "replace",
+      "path": [
+        "requests"
+      ],
+      "structure": []
+    },
+    {
+      "revision": 21,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 22,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 23,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 24,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 25,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 26,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 27,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 28,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 29,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 30,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 31,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 32,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 33,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 34,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 35,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 36,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 37,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 38,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 39,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 40,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 41,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 42,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 43,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 44,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 45,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 46,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 47,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 48,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 49,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 50,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 51,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 52,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 53,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 54,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 55,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 56,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 57,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 58,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 59,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 60,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 61,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 62,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 63,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 64,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 65,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 66,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 67,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 68,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 69,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 70,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 71,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 72,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 73,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 74,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 75,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 76,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 77,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 78,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 79,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 80,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 81,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 82,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 83,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 84,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 85,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 86,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 87,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 88,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 89,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 90,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 91,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 92,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 93,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 94,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 95,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 96,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 97,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 98,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1,
+        "text"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 99,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "items",
+        1
+      ],
+      "structure": {
+        "delivery": null,
+        "id": "msg_0eb2ab17ed867030016ad46016f874819988067aedb0d1c2a4",
+        "memoryCitation": null,
+        "questions": null,
+        "type": "agentMessage"
+      }
+    },
+    {
+      "revision": 99,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "agentMessageCompletedAtMsById"
+      ],
+      "structure": {
+        "msg_0eb2ab17ed867030016ad46016f874819988067aedb0d1c2a4": 1792303133286
+      }
+    },
+    {
+      "revision": 100,
+      "op": "replace",
+      "path": [
+        "latestTokenUsageInfo"
+      ],
+      "structure": {
+        "last": {
+          "cacheWriteInputTokens": 0,
+          "cachedInputTokens": 36096,
+          "inputTokens": 36707,
+          "outputTokens": 206,
+          "reasoningOutputTokens": 0,
+          "totalTokens": 36913
+        },
+        "modelContextWindow": 475000,
+        "total": {
+          "cacheWriteInputTokens": 0,
+          "cachedInputTokens": 36096,
+          "inputTokens": 72994,
+          "outputTokens": 402,
+          "reasoningOutputTokens": 0,
+          "totalTokens": 73396
+        }
+      }
+    },
+    {
+      "revision": 101,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "status"
+      ],
+      "structure": "completed"
+    },
+    {
+      "revision": 101,
+      "op": "replace",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "durationMs"
+      ],
+      "structure": 8790
+    },
+    {
+      "revision": 101,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "automationKind"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 102,
+      "op": "add",
+      "path": [
+        "turnHistory",
+        "history",
+        "entitiesByKey",
+        "tail:1:local:00000000-0000-7000-8000-000000000003",
+        "automationNotificationDecision"
+      ],
+      "structure": null
+    },
+    {
+      "revision": 102,
+      "op": "replace",
+      "path": [
+        "hasUnreadTurn"
+      ],
+      "structure": true
+    },
+    {
+      "revision": 104,
+      "op": "replace",
+      "path": [
+        "threadRuntimeStatus"
+      ],
+      "structure": {
+        "type": "idle"
+      }
+    }
+  ]
+}

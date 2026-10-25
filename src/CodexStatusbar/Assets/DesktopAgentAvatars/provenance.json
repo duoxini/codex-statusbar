@@ -1,0 +1,400 @@
+{
+  "DesktopVersion": "26.1013.4894.0",
+  "Palette": "codex",
+  "Count": 28,
+  "SeedModulus": 2147483647,
+  "Assets": [
+    {
+      "Index": 0,
+      "Theme": "dark",
+      "Original": "webview/assets/apricot-dark-7b8f455d50fd.svg",
+      "Png": "avatar-00-dark.png",
+      "Sha256": "001bf4d89600e06958b18da4e8e568d9bfc32a4653b1db08eced2b3ba908f5bf"
+    },
+    {
+      "Index": 0,
+      "Theme": "light",
+      "Original": "webview/assets/apricot-light-33fd70093f99.svg",
+      "Png": "avatar-00-light.png",
+      "Sha256": "a34cb39597c245584b03eb6d3043ae65720e339e19b60f9d2a57e9e54849c510"
+    },
+    {
+      "Index": 1,
+      "Theme": "dark",
+      "Original": "webview/assets/bloom-dark-77364cb3fa8f.svg",
+      "Png": "avatar-01-dark.png",
+      "Sha256": "0ae0a9941104251aa0a148ad27836aa93780744a15172d5c4e3eb28b01b13ed5"
+    },
+    {
+      "Index": 1,
+      "Theme": "light",
+      "Original": "webview/assets/bloom-light-b752fb425168.svg",
+      "Png": "avatar-01-light.png",
+      "Sha256": "656cba0afe154f3962e3beca88d650e60656663b9ca25eb5182c277bd94a4031"
+    },
+    {
+      "Index": 2,
+      "Theme": "dark",
+      "Original": "webview/assets/clear-sky-dark-de051b4ebe59.svg",
+      "Png": "avatar-02-dark.png",
+      "Sha256": "d699d8b74d60d1b331c442831b75d057c85de81ab8a20a763e17756e415f2572"
+    },
+    {
+      "Index": 2,
+      "Theme": "light",
+      "Original": "webview/assets/clear-sky-light-1b082c0d9d4b.svg",
+      "Png": "avatar-02-light.png",
+      "Sha256": "af224d585846623402fd800899a9fe81b5e13899be7844dc24f7e6eaf04ff170"
+    },
+    {
+      "Index": 3,
+      "Theme": "dark",
+      "Original": "webview/assets/coral-pop-dark-1542b19851a4.svg",
+      "Png": "avatar-03-dark.png",
+      "Sha256": "8f6a685fc61bf10e8dca4bb82c43894555e59c322032bba03ce2718cdb060d44"
+    },
+    {
+      "Index": 3,
+      "Theme": "light",
+      "Original": "webview/assets/coral-pop-light-8f312a419fa6.svg",
+      "Png": "avatar-03-light.png",
+      "Sha256": "b15e7f2437f9aff0575a4b547b30037b66959957963a15c38367e198e0800278"
+    },
+    {
+      "Index": 4,
+      "Theme": "dark",
+      "Original": "embedded:rwu",
+      "Png": "avatar-04-dark.png",
+      "Sha256": "541c528fcc79c7dce0fc42f310507977c5f997271d682ebea605e59c7dc43612"
+    },
+    {
+      "Index": 4,
+      "Theme": "light",
+      "Original": "embedded:awu",
+      "Png": "avatar-04-light.png",
+      "Sha256": "fdd6367637d17e3ba81a14b25545c3f8fa46a8884d8c0be581785ddfdd6c216c"
+    },
+    {
+      "Index": 5,
+      "Theme": "dark",
+      "Original": "embedded:dwu",
+      "Png": "avatar-05-dark.png",
+      "Sha256": "8b2abb12805d740fc8bed56cfdfc1dbf8622d83682d326989aa31c386a738c42"
+    },
+    {
+      "Index": 5,
+      "Theme": "light",
+      "Original": "embedded:_wu",
+      "Png": "avatar-05-light.png",
+      "Sha256": "d5d819c963b44f27ccbbdc21d81430119edc44e511d06d2648004972ed34f7b6"
+    },
+    {
+      "Index": 6,
+      "Theme": "dark",
+      "Original": "embedded:Cwu",
+      "Png": "avatar-06-dark.png",
+      "Sha256": "dfd595e064fe6463ac748aad8ec877e7d59dcc33e2ca0a1b75e7b513d23e4f21"
+    },
+    {
+      "Index": 6,
+      "Theme": "light",
+      "Original": "embedded:Twu",
+      "Png": "avatar-06-light.png",
+      "Sha256": "a828aa510d4d6f0bae4ae520c4ea1f2d5429f3468eea404f42befeaca008ccf4"
+    },
+    {
+      "Index": 7,
+      "Theme": "dark",
+      "Original": "webview/assets/sprout-dark-3368fbb47133.svg",
+      "Png": "avatar-07-dark.png",
+      "Sha256": "4646c689d8b2f8b8cdf6a49f2aca3946780dcb22f276340334cc2440c6c1f160"
+    },
+    {
+      "Index": 7,
+      "Theme": "light",
+      "Original": "embedded:Lwu",
+      "Png": "avatar-07-light.png",
+      "Sha256": "380b217243d9fca9dcdad73e52edc8b941b288cc3f40a16fd4cda782c9d6d330"
+    },
+    {
+      "Index": 8,
+      "Theme": "dark",
+      "Original": "webview/assets/sunbeam-dark-abd1a0015fc8.svg",
+      "Png": "avatar-08-dark.png",
+      "Sha256": "d03b4c5aa4b9329bae752c5e55a9f8cfe99879452df3a3374b60af65fec7ba74"
+    },
+    {
+      "Index": 8,
+      "Theme": "light",
+      "Original": "webview/assets/sunbeam-light-ac0a82d0fc68.svg",
+      "Png": "avatar-08-light.png",
+      "Sha256": "62bc1cc0aa2ffafa77c7df2888b94d300b07af8996030f3466097f09f70a01fa"
+    },
+    {
+      "Index": 9,
+      "Theme": "dark",
+      "Original": "embedded:aTu",
+      "Png": "avatar-09-dark.png",
+      "Sha256": "5f969d4dc90d617b1e6166445c075114603e4fc36a69087b66110fa26c9d3ec7"
+    },
+    {
+      "Index": 9,
+      "Theme": "light",
+      "Original": "embedded:dTu",
+      "Png": "avatar-09-light.png",
+      "Sha256": "e03a1e6737f94f9327705a79e7413586b5a0f6af54e9e5236e3288a331a2779d"
+    },
+    {
+      "Index": 10,
+      "Theme": "dark",
+      "Original": "embedded:Zwu",
+      "Png": "avatar-10-dark.png",
+      "Sha256": "a841a246ce365112bf0fc43d343cf16372ced53b5728413e489e36ed6fe3eb89"
+    },
+    {
+      "Index": 10,
+      "Theme": "light",
+      "Original": "embedded:$wu",
+      "Png": "avatar-10-light.png",
+      "Sha256": "c44c239f1019b658a54a1ab377b710a755a42e9f826306d7e577df9a3f9c27e3"
+    },
+    {
+      "Index": 11,
+      "Theme": "dark",
+      "Original": "webview/assets/apricot-pinwheel-dark-ee9c16fae46b.svg",
+      "Png": "avatar-11-dark.png",
+      "Sha256": "5e3df3b5459b7726f887ee9cf4ce5431f55fe6a279915cb0e3663f675f5260e8"
+    },
+    {
+      "Index": 11,
+      "Theme": "light",
+      "Original": "webview/assets/apricot-pinwheel-light-78f5e45789bb.svg",
+      "Png": "avatar-11-light.png",
+      "Sha256": "12b8a8adbb8c80a8895d4ffe86ebe91b6232310587c0646569392e1e4032fc94"
+    },
+    {
+      "Index": 12,
+      "Theme": "dark",
+      "Original": "webview/assets/coral-pop-knot-dark-6b0e6c5a65a2.svg",
+      "Png": "avatar-12-dark.png",
+      "Sha256": "23506566602e5707e5141984840f2d6e212d15b696b8722fa209133dc802a761"
+    },
+    {
+      "Index": 12,
+      "Theme": "light",
+      "Original": "webview/assets/coral-pop-knot-light-b7e0daf447c1.svg",
+      "Png": "avatar-12-light.png",
+      "Sha256": "3c2cb2a16d4879bc4cedbe015ef7b50f46b1e99d359770a2ccc742c11c84f581"
+    },
+    {
+      "Index": 13,
+      "Theme": "dark",
+      "Original": "webview/assets/bloom-rosette-dark-2f3abbc88b32.svg",
+      "Png": "avatar-13-dark.png",
+      "Sha256": "e532454bf77a62794899c0a769825d56627fec48be82f821a78d54c4c34116ff"
+    },
+    {
+      "Index": 13,
+      "Theme": "light",
+      "Original": "webview/assets/bloom-rosette-light-41fbd98c44eb.svg",
+      "Png": "avatar-13-light.png",
+      "Sha256": "e0d17749719004ad47b9d79ef2c0326cb73ec4a7da8ed1d7ee0371770e66a07a"
+    },
+    {
+      "Index": 14,
+      "Theme": "dark",
+      "Original": "embedded:tTu",
+      "Png": "avatar-14-dark.png",
+      "Sha256": "7dcaaa9769d0a95157cdfdb6479d55d389978ee257d082b88730e4f04b675b3b"
+    },
+    {
+      "Index": 14,
+      "Theme": "light",
+      "Original": "embedded:rTu",
+      "Png": "avatar-14-light.png",
+      "Sha256": "f012995223ba479617a8b0d8f3f7f771202004327d06b2e330085a19c22df298"
+    },
+    {
+      "Index": 15,
+      "Theme": "dark",
+      "Original": "embedded:LCu",
+      "Png": "avatar-15-dark.png",
+      "Sha256": "253cf302efeddbd696c10a89c0d0f4855ef849a5ac09da5e8d4cf87abd377f3a"
+    },
+    {
+      "Index": 15,
+      "Theme": "light",
+      "Original": "embedded:zCu",
+      "Png": "avatar-15-light.png",
+      "Sha256": "ffabff8dbc0badb7b590e038aeabc6c81d7ca688e69ec856fd655ab044dcf0db"
+    },
+    {
+      "Index": 16,
+      "Theme": "dark",
+      "Original": "embedded:zwu",
+      "Png": "avatar-16-dark.png",
+      "Sha256": "3652ff5ea1e65fd98603ffac62e0bf4d0726c5f6d7bf8be6e01a58f80da169b4"
+    },
+    {
+      "Index": 16,
+      "Theme": "light",
+      "Original": "embedded:Vwu",
+      "Png": "avatar-16-light.png",
+      "Sha256": "f90215384a2942cbdf4914c5c25eafd0bcd5480979ab75783bdc0956e50a7512"
+    },
+    {
+      "Index": 17,
+      "Theme": "dark",
+      "Original": "embedded:swu",
+      "Png": "avatar-17-dark.png",
+      "Sha256": "70455c300c5997ad2f205ffc36d1ab98fde7e5359982aa99900bc988b3982298"
+    },
+    {
+      "Index": 17,
+      "Theme": "light",
+      "Original": "embedded:lwu",
+      "Png": "avatar-17-light.png",
+      "Sha256": "43d451e7ccf1e7c94a46682fcbf1d77cae736e58a518f9f8b80bb7721e538400"
+    },
+    {
+      "Index": 18,
+      "Theme": "dark",
+      "Original": "embedded:ywu",
+      "Png": "avatar-18-dark.png",
+      "Sha256": "e5dbb75eb807154a92092cbe499efa6ece1ac50dae9cac3a4c39830b9a540f2c"
+    },
+    {
+      "Index": 18,
+      "Theme": "light",
+      "Original": "embedded:xwu",
+      "Png": "avatar-18-light.png",
+      "Sha256": "2cdf664b1888b329f6082136a34e6f65baf78547b5870efd3f0cbdef28a37aeb"
+    },
+    {
+      "Index": 19,
+      "Theme": "dark",
+      "Original": "webview/assets/sunbeam-halo-dark-dcd2b8d975f3.svg",
+      "Png": "avatar-19-dark.png",
+      "Sha256": "183e7c2efa981041cb37afe806c84a27922668ac54217b109e906642a4da1e34"
+    },
+    {
+      "Index": 19,
+      "Theme": "light",
+      "Original": "webview/assets/sunbeam-halo-light-923c301ece5b.svg",
+      "Png": "avatar-19-light.png",
+      "Sha256": "4fa476c8b7f896d9ee25bcaa7cc34afe3d0d20f4f5d243c72d4b53399aed04e9"
+    },
+    {
+      "Index": 20,
+      "Theme": "dark",
+      "Original": "webview/assets/coral-pop-clover-dark-203983b238f0.svg",
+      "Png": "avatar-20-dark.png",
+      "Sha256": "b9f76e82e215ea4f8f241903be8322700159d4bbb8070dd82c19546da9b38a2d"
+    },
+    {
+      "Index": 20,
+      "Theme": "light",
+      "Original": "webview/assets/coral-pop-clover-light-682a7d07cc3a.svg",
+      "Png": "avatar-20-light.png",
+      "Sha256": "87eeaffb07264ba7190f3a8191c5c2bd1e0e28755b88f4ca0c0b925ac45816ab"
+    },
+    {
+      "Index": 21,
+      "Theme": "dark",
+      "Original": "webview/assets/bloom-orbit-dark-9539ae8c8d93.svg",
+      "Png": "avatar-21-dark.png",
+      "Sha256": "9ea803114b80b88c4a9d09db1e03f15ea3895a56433634e62271a8118de7ec2e"
+    },
+    {
+      "Index": 21,
+      "Theme": "light",
+      "Original": "webview/assets/bloom-orbit-light-dfdaa165def0.svg",
+      "Png": "avatar-21-light.png",
+      "Sha256": "8025b3b35aecc396f7970f0b17bca4f6b93303c4e932e43852f3d6bf8d5fcfd4"
+    },
+    {
+      "Index": 22,
+      "Theme": "dark",
+      "Original": "embedded:sTu",
+      "Png": "avatar-22-dark.png",
+      "Sha256": "e74af3b06c5391d08bce6d3f717f7acb6c177b0242f8830844d09d60b8a88a42"
+    },
+    {
+      "Index": 22,
+      "Theme": "light",
+      "Original": "embedded:lTu",
+      "Png": "avatar-22-light.png",
+      "Sha256": "fee3af69dc62197691cfc4aed415bcbe73f3d12845ef71a85994d3119f6ba762"
+    },
+    {
+      "Index": 23,
+      "Theme": "dark",
+      "Original": "embedded:NCu",
+      "Png": "avatar-23-dark.png",
+      "Sha256": "362be34d9fe0df252c4cbc1392d82151d2894a3e263294914c9697c1d2cb7787"
+    },
+    {
+      "Index": 23,
+      "Theme": "light",
+      "Original": "embedded:FCu",
+      "Png": "avatar-23-light.png",
+      "Sha256": "54e796c51a8ac0467ff592432b3772cc8d540a97a44d1db58881b64c04a742a5"
+    },
+    {
+      "Index": 24,
+      "Theme": "dark",
+      "Original": "webview/assets/sprout-bud-dark-3ebdeda864c2.svg",
+      "Png": "avatar-24-dark.png",
+      "Sha256": "a49ae215adc7fb97166a4667be886d54104e97fbcd6f3abbc346f073932a5583"
+    },
+    {
+      "Index": 24,
+      "Theme": "light",
+      "Original": "webview/assets/sprout-bud-light-64b75ca46f84.svg",
+      "Png": "avatar-24-light.png",
+      "Sha256": "1f5be1149740fbf4e8daa18ad2e52b1742aaeaf03022b0ca6c22d6ad2c826222"
+    },
+    {
+      "Index": 25,
+      "Theme": "dark",
+      "Original": "embedded:Dwu",
+      "Png": "avatar-25-dark.png",
+      "Sha256": "cee41bd3775af2b9692e89bd0457406a3f8928db2d8ca57c5fe951723851a70b"
+    },
+    {
+      "Index": 25,
+      "Theme": "light",
+      "Original": "embedded:kwu",
+      "Png": "avatar-25-light.png",
+      "Sha256": "686441c6ccddcd2bedac7f5fb4b05b829e4dd141a4062884d9bf0ac81cdb563a"
+    },
+    {
+      "Index": 26,
+      "Theme": "dark",
+      "Original": "embedded:$Cu",
+      "Png": "avatar-26-dark.png",
+      "Sha256": "56eba6135b31140f47abe820bfe25c821c7d73a9474e3cf2b9c2a355e61751a8"
+    },
+    {
+      "Index": 26,
+      "Theme": "light",
+      "Original": "embedded:twu",
+      "Png": "avatar-26-light.png",
+      "Sha256": "9db3e45cee709368560d7e1813d4a9bf06cd2d225ef2caf6f795cadda6d7554d"
+    },
+    {
+      "Index": 27,
+      "Theme": "dark",
+      "Original": "embedded:pwu",
+      "Png": "avatar-27-dark.png",
+      "Sha256": "3c4bab902f6a599925b8f7186202057fdd303be28a37136638df93c058703fbb"
+    },
+    {
+      "Index": 27,
+      "Theme": "light",
+      "Original": "embedded:hwu",
+      "Png": "avatar-27-light.png",
+      "Sha256": "022cb3c3ddb01f91a769355f3caee1b8017f06f7118ca9f67ab3702554154ecc"
+    }
+  ]
+}

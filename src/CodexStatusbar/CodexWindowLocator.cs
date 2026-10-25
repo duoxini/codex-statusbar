@@ -14,6 +14,7 @@ internal sealed record WindowSurfaceCandidate(
     IntRect Bounds)
 {
     public bool BoundsReadSucceeded { get; init; } = true;
+    public bool ClickThroughLayered { get; init; }
 }
 
 internal static class CodexWindowLocator
@@ -182,6 +183,67 @@ internal static class CodexWindowLocator
         return true;
     }
 
+    /// <summary>
+    /// Finds a visible, non-minimised Codex host even while another application owns the foreground.
+    /// This is used only after the foreground and previously confirmed-host paths fail, so an overlay
+    /// that starts while Codex is in the background can still attach without broad window guessing.
+    /// </summary>
+    public static bool TryGetAnyCodexTarget(int processId, out CodexWindowTarget target)
+    {
+        target = null!;
+        if (processId <= 0 || !IsCodexDesktopProcess(checked((uint)processId)))
+        {
+            return false;
+        }
+
+        var expectedProcessId = checked((uint)processId);
+        if (!TryEnumerateCandidates(expectedProcessId, out var candidates))
+        {
+            return false;
+        }
+
+        var selection = CodexWindowClassifier.SelectAny(candidates, expectedProcessId);
+        if (selection is null || !TryReadWindowInfo(selection.Host.Handle, out var hostWindow))
+        {
+            return false;
+        }
+
+        target = new CodexWindowTarget(hostWindow);
+        RememberConfirmedTarget(target, expectedProcessId);
+        return true;
+    }
+
+    internal static IReadOnlyList<CodexWindowTarget> GetAllCodexTargets(int processId)
+    {
+        if (processId <= 0 || !IsCodexDesktopProcess((uint)processId)
+            || !TryEnumerateCandidates((uint)processId, out var candidates))
+        {
+            return [];
+        }
+        var targets = new List<CodexWindowTarget>();
+        foreach (var candidate in candidates.Where(CodexWindowClassifier.IsHost))
+        {
+            if (TryReadWindowInfo(candidate.Handle, out var host))
+            {
+                var target = new CodexWindowTarget(host);
+                RememberConfirmedTarget(target, (uint)processId);
+                targets.Add(target);
+            }
+        }
+        return targets;
+    }
+
+    internal static bool IsLiveCodexWindow(long handle, int processId)
+    {
+        var hwnd = new IntPtr(handle);
+        if (processId <= 0 || !IsWindow(hwnd)) return false;
+        GetWindowThreadProcessId(hwnd, out var actualProcess);
+        if (actualProcess != (uint)processId || !IsCodexDesktopProcess(actualProcess)) return false;
+        var className = new StringBuilder(256);
+        return GetClassName(hwnd, className, className.Capacity) > 0
+            && className.ToString() == "Chrome_WidgetWin_1" && GetWindow(hwnd, GwOwner) == IntPtr.Zero;
+    }
+
     internal static bool TrySelectKnownCodexTarget(
         IntPtr previousHostHandle,
         uint expectedProcessId,
@@ -293,7 +355,8 @@ internal static class CodexWindowLocator
                 || ignoredHandles.Contains(candidate.Handle)
                 || (ignoredProcessId != 0 && candidate.ProcessId == ignoredProcessId)
                 || !candidate.IsVisible
-                || candidate.IsMinimized)
+                || candidate.IsMinimized
+                || candidate.ClickThroughLayered)
             {
                 continue;
             }
@@ -482,7 +545,12 @@ internal static class CodexWindowLocator
                 processId,
                 isVisible,
                 isMinimized,
-                ToIntRect(nativeBounds)));
+                ToIntRect(nativeBounds))
+            {
+                // Transparent layered utilities (desktop pets, passive HUDs) have large empty
+                // client rectangles. They do not make the underlying application unavailable.
+                ClickThroughLayered = (GetWindowLongPtr(windowHandle, GwlExStyle).ToInt64() & 0x80020) == 0x80020
+            });
             return true;
         }, IntPtr.Zero);
         candidates = collected;

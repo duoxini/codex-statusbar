@@ -31,6 +31,11 @@ window, never from characters.
 
 ## Not affiliated
 
+The Desktop avatar PNGs in `src/CodexStatusbar/Assets/DesktopAgentAvatars` are rendered from
+OpenAI Codex Desktop 26.1013.4894.0 SVG artwork, reused locally at the user's request for matching
+agent identities. Provenance and original resource hashes are recorded alongside the assets.
+This artwork is excluded from this project's MIT grant; its original copyright ownership remains.
+
 Codex Desktop, ChatGPT and OpenAI are trademarks of OpenAI. This project is a separate companion
 process: it does not patch, replace, inject into or hook the Codex binary, and it is not developed,
 endorsed or supported by OpenAI. Codex's session-file and IPC formats are internal implementation

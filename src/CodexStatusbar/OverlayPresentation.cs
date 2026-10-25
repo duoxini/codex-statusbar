@@ -9,6 +9,12 @@ internal sealed record OverlayMetric(
     string Value,
     bool HasValue);
 
+internal enum StripIcon { Speed, Tokens, Input, Output, Cache, Context, Clock, Calendar, Status }
+
+internal sealed record StripMetric(StripIcon Icon, string Label, string Value,
+    bool Available = true, double? Progress = null, bool Condensed = false, bool ShowIcon = true,
+    bool ChildAgent = false, IReadOnlyList<string>? AvatarThreadIds = null);
+
 internal sealed record OverlayPresentation(
     OverlayMetric Primary,
     OverlayMetric Secondary,
@@ -17,20 +23,21 @@ internal sealed record OverlayPresentation(
     bool ShowContextProgress,
     string? StatusText,
     string? CapsuleText = null,
-    IReadOnlyList<string>? CapsuleVariants = null)
+    IReadOnlyList<string>? CapsuleVariants = null,
+    IReadOnlyList<IReadOnlyList<StripMetric>>? MetricVariants = null)
 {
     /// <summary>
     /// The collapsed strip's text at every supported verbosity, widest first. The last entry is the
-    /// narrowest form that still carries all three metrics; callers pick the first one that fits and
-    /// hide the strip when none does.
+    /// narrowest form that still carries both account quotas; callers pick the first one that fits
+    /// and hide the strip when none does.
     /// </summary>
     public IReadOnlyList<string> Variants => CapsuleVariants ?? (CapsuleText is null ? [] : [CapsuleText]);
 
-    /// <summary>The separator between the three metrics. A middle dot with single spaces: the double
+    /// <summary>The separator between metrics. A middle dot with single spaces: the double
     /// and triple spaces the strip used to carry read as a HUD, not as a native toolbar label.</summary>
     private const string Separator = " · ";
 
-    /// <summary>The narrowest variant that is still worth showing: total and cache, no speed.</summary>
+    /// <summary>The narrowest variant that is still worth showing: both account quota windows.</summary>
     public string NarrowestVariant => Variants.Count > 0 ? Variants[^1] : string.Empty;
 }
 
@@ -38,12 +45,12 @@ internal static class OverlayPresentationBuilder
 {
     private const string NoValue = "—";
 
-    /// <summary>The separator between the three metrics. A middle dot with single spaces: the double
+    /// <summary>The separator between metrics. A middle dot with single spaces: the double
     /// and triple spaces the strip used to carry read as a HUD, not as a native toolbar label.</summary>
     private const string Separator = " · ";
 
     /// <summary>The collapsed strip before any conversation is known.</summary>
-    public const string WaitingCapsuleText = "⚡ -- tok/s · -- tok · Cache --";
+    public const string WaitingCapsuleText = "⚡ -- tok/s · -- tok · Cache -- · Week left --";
 
     /// <summary>
     /// The strip's verbosity ladder, widest first. Level 0 is what the user sees at normal widths —
@@ -54,23 +61,34 @@ internal static class OverlayPresentationBuilder
         string tps,
         string total,
         string cache,
-        bool hasUsage)
+        string fiveHour,
+        string weekly,
+        bool hasUsage,
+        bool hasFiveHour = true,
+        bool proseOnly = false)
     {
         var tokens = hasUsage ? total : "--";
         var cacheText = hasUsage ? cache : "--";
+        var speedLabel = proseOnly ? "正文 TPS" : "⚡";
+        var quotaSuffix = hasFiveHour
+            ? $"{Separator}5h left {fiveHour}{Separator}Week left {weekly}"
+            : $"{Separator}Week left {weekly}";
+        var shortQuotaSuffix = hasFiveHour
+            ? $"{Separator}5h {fiveHour}{Separator}W {weekly}"
+            : $"{Separator}W {weekly}";
         return
         [
             // 0 — full
-            $"⚡ {tps} tok/s{Separator}{tokens} tok{Separator}Cache {cacheText}",
+            $"{speedLabel} {tps} tok/s{Separator}{tokens} tok{Separator}Cache {cacheText}{quotaSuffix}",
 
             // 1 — drop the unit suffix from the token count and the "Cache" word
-            $"⚡ {tps} t/s{Separator}{tokens}{Separator}{cacheText}",
+            $"{speedLabel} {tps} t/s{Separator}{tokens}{Separator}{cacheText}{shortQuotaSuffix}",
 
-            // 2 — drop the lightning glyph too
-            $"{tps} t/s{Separator}{tokens}{Separator}{cacheText}",
+            // 2 — retain the token and cache context but drop speed
+            $"{tokens}{Separator}{cacheText}{shortQuotaSuffix}",
 
-            // 3 — the two quantities that need no unit: total tokens and cache ratio
-            $"{tokens}{Separator}{cacheText}"
+            // 3 — quota-only form for a narrow composer toolbar
+            hasFiveHour ? $"5h {fiveHour}{Separator}W {weekly}" : $"W {weekly}"
         ];
     }
 
@@ -84,12 +102,17 @@ internal static class OverlayPresentationBuilder
         return new OverlayPresentation(
             CreateWaitingMetric(primaryField),
             CreateWaitingMetric(secondaryField),
-            CreateExpandedRows(visibleFields, primaryField, secondaryField, CreateWaitingMetric),
+            CreateExpandedRows(
+                visibleFields,
+                primaryField,
+                secondaryField,
+                CreateWaitingMetric,
+                field => field != DisplayField.FiveHourQuota),
             0,
             false,
             SanitizeSingleLine(statusText),
             WaitingCapsuleText,
-            BuildCapsuleVariants("--", "--", "--", hasUsage: false));
+            BuildCapsuleVariants("--", "--", "--", "--", "--", hasUsage: false, hasFiveHour: false));
     }
 
     public static OverlayPresentation Create(
@@ -101,6 +124,8 @@ internal static class OverlayPresentationBuilder
         ArgumentNullException.ThrowIfNull(snapshot);
         ValidateHighlightedFields(primaryField, secondaryField);
         var contextPercent = Math.Clamp(snapshot.ContextPercent, 0, 100);
+        var metrics = BuildMetricVariants(snapshot);
+        var variants = metrics.Select(FormatStripMetrics).ToArray();
         return new OverlayPresentation(
             CreateMetric(snapshot, primaryField, contextPercent),
             CreateMetric(snapshot, secondaryField, contextPercent),
@@ -108,12 +133,14 @@ internal static class OverlayPresentationBuilder
                 visibleFields,
                 primaryField,
                 secondaryField,
-                field => CreateMetric(snapshot, field, contextPercent)),
+                field => CreateMetric(snapshot, field, contextPercent),
+                field => field != DisplayField.FiveHourQuota || snapshot.FiveHourRateLimit is not null),
             contextPercent,
             (visibleFields & DisplayField.ContextPercent) != 0,
             null,
-            BuildCapsuleVariants(snapshot)[0],
-            BuildCapsuleVariants(snapshot));
+            variants[0],
+            variants,
+            metrics);
     }
 
     public static string FormatTokenCount(long value) => value switch
@@ -159,6 +186,8 @@ internal static class OverlayPresentationBuilder
             DisplayField.Reasoning => "推理输出",
             DisplayField.Thread => "会话 ID",
             DisplayField.Tps => "输出速度 TPS",
+            DisplayField.FiveHourQuota => "5 小时额度（剩余）",
+            DisplayField.WeeklyQuota => "周额度（剩余）",
             _ => throw new ArgumentOutOfRangeException(nameof(field), field, "不支持的展示字段。")
         };
     }
@@ -175,11 +204,95 @@ internal static class OverlayPresentationBuilder
     public static IReadOnlyList<string> BuildCapsuleVariants(TokenSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return BuildCapsuleVariants(
-            MetricFormat.FormatTps(snapshot.Tps, snapshot.TpsHeld),
-            MetricFormat.CompactTokens(snapshot.InputTokens + snapshot.OutputTokens),
-            MetricFormat.FormatCachePercentCompact(snapshot.InputTokens, snapshot.CachedInputTokens),
-            snapshot.HasUsage);
+        return BuildMetricVariants(snapshot).Select(FormatStripMetrics).ToArray();
+    }
+
+    private static string FormatStripMetrics(IReadOnlyList<StripMetric> metrics) =>
+        string.Join(" · ", metrics.Select(metric => $"{metric.Label} {metric.Value}"));
+
+    internal static IReadOnlyList<IReadOnlyList<StripMetric>> BuildMetricVariants(TokenSnapshot snapshot)
+    {
+        var cloud = snapshot.Source == "cloud-ipc";
+        var rate = cloud ? snapshot.ProseTps : snapshot.Tps;
+        var active = snapshot.Streaming || snapshot.TpsState == "generating";
+        var sampling = !cloud && active && rate is null;
+        var mainLabel = "主 " + AgentSpeedMonitor.ModelLabel(snapshot.Model);
+        var speed = new StripMetric(StripIcon.Speed, cloud ? "主正文 TPS" : mainLabel,
+            sampling ? "采样中" : MetricFormat.FormatTps(rate, !cloud && snapshot.TpsHeld) + " tok/s", rate is not null);
+        var agents = snapshot.AgentSpeeds ?? [];
+        var primaryIndex = AgentSpeedMonitor.PrimaryIndex(agents);
+        var primary = primaryIndex < 0 ? null : agents[primaryIndex];
+        var more = agents.Count > 1 ? $"  +{agents.Count - 1} ▾" : "";
+        var childSpeeds = primary is null ? Array.Empty<StripMetric>() : new[] { new StripMetric(StripIcon.Speed,
+            "子 " + AgentSpeedMonitor.ModelLabel(primary.Model) + (agents.Count > 1 ? $" #{primaryIndex + 1}" : ""),
+            MetricFormat.FormatTps(primary.Tps, primary.Held) + " tok/s" + more, primary.Tps is not null,
+            ChildAgent: true) };
+        var idleChildren = agents.Count>0 && !agents.Any(a=>a.Streaming);
+        if(idleChildren)
+        {
+            var ended=agents.All(a=>AgentSpeedMonitor.IsEnded(a));
+            childSpeeds=[new(StripIcon.Status,"子代理",$"{agents.Count} {(ended?"已结束":"待更新")} ▾",
+                ChildAgent:true,AvatarThreadIds:agents.Take(3).Select(a=>a.ThreadId).ToArray())];
+        }
+        var childState = childSpeeds.Length == 0
+            ? new[] { new StripMetric(StripIcon.Status, "子代理", snapshot.AgentSpeeds is null ? "--" : "未运行", false) }
+            : childSpeeds;
+        var denseChildren = childSpeeds.Select(child => child with
+        { Label = child.Label.Replace("子 ", "子"), Value = child.Value.Replace(" tok/s", "/s"), Condensed = true }).ToArray();
+        string Tokens(long value) => snapshot.HasUsage ? MetricFormat.CompactTokens(value) : "--";
+        var total = new StripMetric(StripIcon.Tokens, "总 Token",
+            Tokens(snapshot.InputTokens + snapshot.OutputTokens), snapshot.HasUsage);
+        var input = new StripMetric(StripIcon.Input, "输入", Tokens(snapshot.InputTokens), snapshot.HasUsage);
+        var output = new StripMetric(StripIcon.Output, "输出", Tokens(snapshot.OutputTokens), snapshot.HasUsage);
+        var cachePercent = MetricFormat.FormatCachePercentCompact(snapshot.InputTokens, snapshot.CachedInputTokens);
+        var cache = new StripMetric(StripIcon.Cache, "缓存",
+            $"{Tokens(snapshot.CachedInputTokens)} / {cachePercent}", snapshot.InputTokens > 0);
+        var contextKnown = snapshot.ContextWindowTokens > 0;
+        var percent = contextKnown ? snapshot.ContextPercent.ToString("0", CultureInfo.InvariantCulture) + "%" : "--";
+        var context = new StripMetric(StripIcon.Context, "上下文", contextKnown
+            ? $"{MetricFormat.CompactTokens(snapshot.ContextUsedTokens)}/{MetricFormat.CompactTokens(snapshot.ContextWindowTokens)} · {percent}"
+            : "--", contextKnown, contextKnown ? snapshot.ContextPercent : null);
+        var quotas = new List<StripMetric>();
+        // A five-hour label is meaningful only for an actual five-hour account bucket.
+        if (snapshot.FiveHourRateLimit is { WindowMinutes: 300 } fiveHour)
+            quotas.Add(new(StripIcon.Clock, "5h 剩余", FormatQuotaCompact(fiveHour), true, fiveHour.RemainingPercent));
+        quotas.Add(new(StripIcon.Calendar, "周剩余", FormatQuotaCompact(snapshot.WeeklyRateLimit),
+            snapshot.WeeklyRateLimit is not null, snapshot.WeeklyRateLimit?.RemainingPercent));
+        var status = new StripMetric(StripIcon.Status, snapshot.Source == "unbound" ? "会话" : cloud ? "云端" : "本地",
+            snapshot.Source == "unbound" ? "未绑定" : active ? "生成中" : snapshot.TpsState == "completed" ? "已完成" : "就绪", Progress: active ? 1 : 0);
+        var compactCache = cache with { Value = cachePercent };
+        var compactContext = context with { Label = "上下文", Value = percent };
+        var compactQuotas = quotas.Select(metric => metric with
+        {
+            Label = metric.Icon == StripIcon.Clock ? "5h" : "周"
+        }).ToArray();
+        var denseSpeed = speed with { Label = cloud ? "主正文" : "主",
+            Value = sampling ? "采样中" : MetricFormat.FormatTps(rate, !cloud && snapshot.TpsHeld) + "/s", Condensed = true };
+        var denseTotal = total with { Label = "总", Condensed = true };
+        var denseCache = compactCache with { Label = "", Condensed = true };
+        var denseContext = compactContext with { Label = "", Condensed = true };
+        var denseQuotas = compactQuotas.Select(metric => metric with { Condensed = true }).ToArray();
+        var variants = new List<IReadOnlyList<StripMetric>>
+        {
+            new[] { speed }.Concat(childState).Concat(new[] { total, input, output, cache, context }).Concat(quotas).Append(status).ToArray(),
+            new[] { speed }.Concat(childSpeeds).Concat(new[] { total, input, output, compactCache, compactContext }).Concat(compactQuotas).ToArray(),
+            new[] { speed }.Concat(childSpeeds).Concat(new[] { total, compactCache, compactContext }).Concat(compactQuotas).ToArray(),
+            new[] { denseSpeed }.Concat(denseChildren).Concat(new[] { denseTotal, denseCache, denseContext }).Concat(denseQuotas).ToArray(),
+            new[] { denseSpeed }.Concat(denseChildren).Concat(new[] { denseTotal, denseCache }).Concat(denseQuotas).ToArray()
+        };
+        if (denseChildren.Length > 0)
+        {
+            variants.Add(new[] { denseSpeed }.Concat(denseChildren).Concat(denseQuotas).ToArray());
+            var smallChildren = new[] { new StripMetric(StripIcon.Speed, "子" + (agents.Count > 1 ? (primaryIndex + 1).ToString() : ""),
+                MetricFormat.FormatTps(primary!.Tps, primary.Held) + "/s" + more, primary.Tps is not null,
+                Condensed: true, ShowIcon: false, ChildAgent: true) };
+            if(idleChildren)smallChildren=denseChildren.Select(m=>m with{Label="子",ShowIcon=false,AvatarThreadIds=null}).ToArray();
+            var narrowSpeeds = new[] { denseSpeed with { ShowIcon = false } }.Concat(smallChildren).ToArray();
+            variants.Add(narrowSpeeds.Concat(denseQuotas).ToArray());
+            variants.Add(narrowSpeeds);
+        }
+        variants.Add(compactQuotas);
+        return variants;
     }
 
     /// <summary>The widest variant — what the strip shows whenever there is room for it.</summary>
@@ -198,11 +311,13 @@ internal static class OverlayPresentationBuilder
         DisplayField visibleFields,
         DisplayField primaryField,
         DisplayField secondaryField,
-        Func<DisplayField, OverlayMetric> createMetric)
+        Func<DisplayField, OverlayMetric> createMetric,
+        Func<DisplayField, bool>? include = null)
     {
         return DisplayFieldRules.Ordered
             .Where(field => (visibleFields & field) != 0)
             .Where(field => field != primaryField && field != secondaryField)
+            .Where(field => include?.Invoke(field) ?? true)
             .Select(createMetric)
             .ToArray();
     }
@@ -232,9 +347,21 @@ internal static class OverlayPresentationBuilder
             DisplayField.Reasoning => FormatTokenCount(snapshot.ReasoningOutputTokens),
             DisplayField.Thread => ShortThreadId(snapshot.ThreadId),
             DisplayField.Tps => FormatTpsValue(snapshot),
+            DisplayField.FiveHourQuota => FormatQuotaMetric(snapshot.FiveHourRateLimit),
+            DisplayField.WeeklyQuota => FormatQuotaMetric(snapshot.WeeklyRateLimit),
             _ => throw new ArgumentOutOfRangeException(nameof(field), field, "不支持的展示字段。")
         };
-        var hasValue = field != DisplayField.Thread || !string.IsNullOrWhiteSpace(snapshot.ThreadId);
+        if (field == DisplayField.Tps && snapshot.Source == "cloud-ipc")
+            labels = ("正文 TPS", "最近正文 TPS（不含思考和工具）");
+        else if(field == DisplayField.Tps && snapshot.SpeedSample?.TimingBasis == "response-output-span")
+            labels = ("响应吞吐", "最近响应吞吐（近似，非解码速度）");
+        var hasValue = field switch
+        {
+            DisplayField.Thread => !string.IsNullOrWhiteSpace(snapshot.ThreadId),
+            DisplayField.FiveHourQuota => snapshot.FiveHourRateLimit is not null,
+            DisplayField.WeeklyQuota => snapshot.WeeklyRateLimit is not null,
+            _ => true
+        };
         return new OverlayMetric(field, labels.Compact, labels.Expanded, value, hasValue);
     }
 
@@ -253,13 +380,28 @@ internal static class OverlayPresentationBuilder
             DisplayField.Reasoning => ("推理", "推理输出"),
             DisplayField.Thread => ("会话", "会话"),
             DisplayField.Tps => ("⚡", "输出速度"),
+            DisplayField.FiveHourQuota => ("5h", "5 小时剩余"),
+            DisplayField.WeeklyQuota => ("周", "周额度剩余"),
             _ => throw new ArgumentOutOfRangeException(nameof(field), field, "不支持的展示字段。")
         };
     }
 
     /// <summary>TPS cell used by the expanded panel and the tray menu: e.g. "243 tok/s", "-- tok/s".</summary>
     private static string FormatTpsValue(TokenSnapshot snapshot) =>
-        MetricFormat.FormatTps(snapshot.Tps, snapshot.TpsHeld) + " tok/s";
+        MetricFormat.FormatTps(snapshot.Source == "cloud-ipc" ? snapshot.ProseTps : snapshot.Tps,
+            snapshot.Source != "cloud-ipc" && snapshot.TpsHeld) + " tok/s";
+
+    private static string FormatQuotaCompact(
+        RolloutStreamState.RateLimitSnapshot? snapshot) =>
+        snapshot is null
+            ? "--"
+            : snapshot.RemainingPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private static string FormatQuotaMetric(
+        RolloutStreamState.RateLimitSnapshot? snapshot) =>
+        snapshot is null
+            ? NoValue
+            : snapshot.RemainingPercent.ToString("0.#", CultureInfo.InvariantCulture) + "% 剩余";
 
     private static string SanitizeSingleLine(string value)
     {

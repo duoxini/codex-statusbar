@@ -22,6 +22,130 @@ internal static class ProbeRunner
     {
         LastExitCode = 0;
 
+        if(args.Count>=2 && (args[0].Equals("--topbar-fallback-probe",StringComparison.OrdinalIgnoreCase)
+            ||args[0].Equals("--topbar-jitter-probe",StringComparison.OrdinalIgnoreCase)))
+        {
+            PrepareWindowProbeDpiAwareness();
+            using var watcher=new CodexProcessWatcher();
+            var host=CodexWindowLocator.GetAllCodexTargets(watcher.DetectNow().ProcessId).FirstOrDefault()?.HostWindow;
+            if(host is null){LastExitCode=2;WriteJson(args[1],new{Passed=false,Reason="No Codex host"});return true;}
+            var samples=Task.Run(()=>
+            {
+                var jitter=args[0].Equals("--topbar-jitter-probe",StringComparison.OrdinalIgnoreCase);
+                var reads=0;
+                var tracker=new TopBarDockTracker(fullDiscoveryOnly:!jitter,beforeRead:jitter?()=>
+                { var n=Interlocked.Increment(ref reads);if(n%7==0)Thread.Sleep(600); }:null);
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                var result=new List<object>();var warmed=false;var failures=0;var legacyExpired=0;
+                while(clock.ElapsedMilliseconds<10000)
+                {
+                    var layout=tracker.Resolve(host,new[]{250d},100,out _);warmed|=layout is not null;
+                    var age=tracker.LatestAgeMs;
+                    if(warmed&&layout is null)failures++;
+                    if(warmed&&age is { } n&&!HeaderRefreshPolicy.IsFresh(n))legacyExpired++;
+                    result.Add(new{AtMs=clock.ElapsedMilliseconds,Warmed=warmed,Available=layout is not null,
+                        AgeMs=age,BudgetMs=tracker.LatestBudgetMs,Reason=tracker.Diagnostic});
+                    Thread.Sleep(HeaderRefreshPolicy.PresentationIntervalMs);
+                }
+                return new{Passed=warmed&&failures==0,FailuresAfterWarm=failures,LegacyExpiredSamples=legacyExpired,
+                    Samples=result,FullDiscoveryForcedInProbeOnly=!jitter,InjectedProviderDelayMs=jitter?600:0,
+                    ReadCount=reads,HostInputChanged=false};
+            }).GetAwaiter().GetResult();
+            WriteJson(args[1],samples);LastExitCode=samples.Passed?0:1;return true;
+        }
+
+        if(args.Count>=2 && (args[0].Equals("--topbar-timing-probe",StringComparison.OrdinalIgnoreCase)
+            ||args[0].Equals("--topbar-audit-probe",StringComparison.OrdinalIgnoreCase)))
+        {
+            PrepareWindowProbeDpiAwareness();
+            using var watcher=new CodexProcessWatcher();
+            var windows=CodexWindowLocator.GetAllCodexTargets(watcher.DetectNow().ProcessId);
+            var audit=args[0].Equals("--topbar-audit-probe",StringComparison.OrdinalIgnoreCase);
+            var results=Task.Run(()=>windows.Select(w=>new{Hwnd=w.HostWindow.Handle.ToInt64(),
+                Timing=new TopBarDockTracker().MeasureReads(w.HostWindow,audit?24:11,audit?100:0)}).ToArray()).GetAwaiter().GetResult();
+            WriteJson(args[1],results);LastExitCode=results.Length==0?2:0;return true;
+        }
+
+        if (args.Count >= 2 && args[0].Equals("--topbar-probe", StringComparison.OrdinalIgnoreCase))
+        {
+            PrepareWindowProbeDpiAwareness();
+            using var watcher = new CodexProcessWatcher();
+            var windows = CodexWindowLocator.GetAllCodexTargets(watcher.DetectNow().ProcessId);
+            var results = windows.Select(window =>
+            {
+                var frame = TopBarDockTracker.ReadFrame(window.HostWindow);
+                return new { Host = new { Hwnd = window.HostWindow.Handle.ToInt64(),
+                    window.HostWindow.WindowBounds, window.HostWindow.WorkingArea, window.HostWindow.Dpi }, Frame = frame,
+                    Selection = TopBarDockTracker.SelectHeader(window.HostWindow, frame) };
+            }).ToArray();
+            WriteJson(args[1], results);
+            LastExitCode = results.Length > 0 && results.All(r => !r.Selection.Lane.IsEmpty) ? 0 : 2;
+            return true;
+        }
+
+        if (args.Count >= 3 && args[0].Equals("--agent-speed-probe", StringComparison.OrdinalIgnoreCase))
+        {
+            using var monitor = new TokenLogMonitor(sessionRoot)
+            { PinActiveSession = true, IsForcedPin = true, PreferredThreadId = args[1] };
+            var agents = new AgentSpeedMonitor(sessionRoot);
+            var snapshot = monitor.Poll();
+            var result = snapshot is null ? null : agents.Apply(snapshot);
+            WriteJson(args[2], new { ThreadId = result?.ThreadId, MainModel = result?.Model,
+                MainTps = result?.Tps, result?.TurnId, result?.TurnStartedUtc, result?.LogPath, result?.RolloutOffset,
+                result?.SpeedSample, ChildAgents = result?.AgentSpeeds });
+            LastExitCode = result is null ? 1 : 0;
+            return true;
+        }
+
+        if (args.Count >= 2 && args[0].Equals("--window-binding-probe", StringComparison.OrdinalIgnoreCase))
+        {
+            PrepareWindowProbeDpiAwareness();
+            using var watcher = new CodexProcessWatcher();
+            var codex = watcher.DetectNow();
+            var windows = CodexWindowLocator.GetAllCodexTargets(codex.ProcessId);
+            var candidates = StateDatabase.TryReadRecentThreads(
+                StateDatabase.ResolvePathForSessionsRoot(sessionRoot), int.MaxValue)
+                .Concat(CloudSessionCatalog.Load()).ToArray();
+            using var resolver = new AutoWindowSessionResolver();
+            resolver.Refresh(windows, candidates);
+            Thread.Sleep(2000);
+            WriteJson(args[1], windows.Select(window => new
+            {
+                Hwnd = window.HostWindow.Handle.ToInt64(),
+                window.HostWindow.WindowBounds, window.HostWindow.WorkingArea, window.HostWindow.Dpi,
+                Title = resolver.ReadTitle(window.HostWindow.Handle.ToInt64()),
+                Surface = resolver.ReadSurface(window.HostWindow.Handle.ToInt64()),
+                Thread = resolver.Resolve(window.HostWindow.Handle.ToInt64())
+            }).ToArray());
+            LastExitCode = windows.Count > 0 && windows.All(window =>
+                resolver.Resolve(window.HostWindow.Handle.ToInt64()) is not null
+                    ||resolver.IsUnsupportedDot(window.HostWindow.Handle.ToInt64())) ? 0 : 2;
+            return true;
+        }
+
+        if (args.Count >= 1 && args[0].Equals("--cloud-metrics-probe", StringComparison.OrdinalIgnoreCase))
+        {
+            var seconds = args.Count >= 2 && int.TryParse(args[1], out var requested)
+                ? Math.Clamp(requested, 1, 30) : 8;
+            using var cloud = new CloudMetricsMonitor();
+            using var quota = new AccountQuotaMonitor();
+            if (args.Count >= 3)
+            {
+                quota.Start(args[2]);
+                cloud.AccountQuota = quota;
+            }
+            cloud.Start();
+            Task.Delay(TimeSpan.FromSeconds(seconds)).GetAwaiter().GetResult();
+            var threads = cloud.GetThreads();
+            Console.Out.WriteLine(JsonSerializer.Serialize(threads.Select(thread => new
+            {
+                thread.Id, thread.DisplayName, thread.HostId,
+                Snapshot = cloud.GetSnapshot(thread.Id)
+            }), JsonOptions));
+            LastExitCode = threads.Any(thread => cloud.GetSnapshot(thread.Id) is not null) ? 0 : 2;
+            return true;
+        }
+
         if (args.Count >= 1 && args[0].Equals("--self-test", StringComparison.OrdinalIgnoreCase))
         {
             LastExitCode = SelfTest.Run(args.Count >= 2 ? args[1] : null);
@@ -42,6 +166,14 @@ internal static class ProbeRunner
         if (args.Count >= 2 && args[0].Equals("--position-probe", StringComparison.OrdinalIgnoreCase))
         {
             LastExitCode = PositionProbe.Run(args[1]);
+            return true;
+        }
+
+        if (args.Count >= 2 && args[0].Equals("--agent-hover-probe", StringComparison.OrdinalIgnoreCase))
+        {
+            PrepareWindowProbeDpiAwareness();
+            Application.EnableVisualStyles();
+            LastExitCode = AgentHoverTests.Render(args[1]);
             return true;
         }
 

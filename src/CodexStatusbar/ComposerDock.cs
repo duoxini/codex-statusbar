@@ -98,7 +98,7 @@ internal sealed record ComposerDockSnapshot(
 /// </summary>
 internal sealed class ComposerDockTracker : IDisposable
 {
-    /// <summary>ClassName Chromium gives the composer's contenteditable host.</summary>
+    /// <summary>Stable CSS class token Chromium gives the composer's contenteditable host.</summary>
     private const string ComposerEditorClass = "ProseMirror";
 
     /// <summary>English and Chinese labels of the Context-usage indicator, used only as a hint.</summary>
@@ -297,6 +297,7 @@ internal sealed class ComposerDockTracker : IDisposable
         AutomationElement? composer = null;
         AutomationElement? reference = null;
         AutomationElement? model = null;
+        AutomationElement? editor = null;
         var lastReferenceRect = default(IntRect);
         var walksRemaining = 2;
         var lastWalkAt = DateTime.UtcNow;
@@ -357,7 +358,27 @@ internal sealed class ComposerDockTracker : IDisposable
                     }
                 }
 
-                if (!fastRect.IsEmpty && fastRect != lastReferenceRect && WalkOnReferenceMove)
+                var liveComposerRect = default(IntRect);
+                var liveRowRect = default(IntRect);
+                if (!fastRect.IsEmpty
+                    && (composer is null || !TryReadRect(composer, out liveComposerRect)
+                        || (model is not null && !TryReadRect(model, out liveRowRect))))
+                {
+                    lostReference = true;
+                }
+                if (liveRowRect.IsEmpty)
+                {
+                    liveRowRect = fastRect;
+                }
+                if (editor is not null && TryReadRect(editor, out var liveEditorRect))
+                    liveComposerRect = ResolveLiveComposerBounds(liveComposerRect, liveEditorRect, liveRowRect);
+                var internalLayoutChanged = !fastRect.IsEmpty && !liveComposerRect.IsEmpty
+                    && (_latest.ComposerRect.Width != liveComposerRect.Width
+                        || _latest.ComposerRect.Height != liveComposerRect.Height
+                        || fastRect.Left - liveComposerRect.Left != _latest.ReferenceRect.Left - _latest.ComposerRect.Left
+                        || fastRect.Top - liveComposerRect.Top != _latest.ReferenceRect.Top - _latest.ComposerRect.Top);
+
+                if (internalLayoutChanged || (!fastRect.IsEmpty && fastRect != lastReferenceRect && WalkOnReferenceMove))
                 {
                     // The layout moved. Two walks, not one: the Context indicator's own rectangle is
                     // updated before its siblings', so a single walk taken as soon as the reference
@@ -381,7 +402,7 @@ internal sealed class ComposerDockTracker : IDisposable
                 if (walksRemaining > 0 || lostReference || (hadContextReference && reference is null) || composer is null)
                 {
                     var walkStarted = Environment.TickCount64;
-                    var snapshot = Walk(hwnd, ref composer, ref reference, ref model);
+                    var snapshot = Walk(hwnd, ref composer, ref reference, ref model, ref editor);
                     Interlocked.Increment(ref _walkCount);
                     Interlocked.Exchange(ref _lastWalkMilliseconds, Environment.TickCount64 - walkStarted);
                     Interlocked.Exchange(ref _lastReadTicks, Environment.TickCount64);
@@ -393,13 +414,7 @@ internal sealed class ComposerDockTracker : IDisposable
                 else if (!fastRect.IsEmpty)
                 {
                     lastReferenceRect = fastRect;
-                    Publish(_latest with
-                    {
-                        Source = ComposerReferenceSource.UiaContext,
-                        ReferenceRect = fastRect,
-                        WindowHandle = hwnd.ToInt64(),
-                        Failure = null
-                    });
+                    Publish(RefreshGeometry(_latest, fastRect, liveComposerRect, liveRowRect));
                 }
 
                 // The live answer to "can the next iteration be a cheap re-read". Recomputed every pass
@@ -408,6 +423,7 @@ internal sealed class ComposerDockTracker : IDisposable
             }
             catch (ElementNotAvailableException)
             {
+                Publish(ComposerDockSnapshot.Empty with { Failure = "element-unavailable" });
                 _hasCheapPath = false;
                 reference = null;
                 composer = null;
@@ -416,6 +432,7 @@ internal sealed class ComposerDockTracker : IDisposable
             }
             catch (InvalidOperationException)
             {
+                Publish(ComposerDockSnapshot.Empty with { Failure = "uia-read-failed" });
                 _hasCheapPath = false;
                 reference = null;
                 composer = null;
@@ -452,6 +469,18 @@ internal sealed class ComposerDockTracker : IDisposable
 
     private void Publish(ComposerDockSnapshot snapshot)
     {
+        // Docking requires a live toolbar measurement. A whole-window offset can land below the
+        // composer, and retaining an incoherent old row can do the same after an internal relayout.
+        if (snapshot.Source == ComposerReferenceSource.Window
+            || (IsUiaSource(snapshot.Source) && !IsCoherentUiaSnapshot(snapshot)))
+        {
+            snapshot = ComposerDockSnapshot.Empty with
+            {
+                WindowHandle = snapshot.WindowHandle,
+                Failure = snapshot.Failure ?? $"incoherent-composer: source={snapshot.Source}, reference={snapshot.ReferenceRect}, composer={snapshot.ComposerRect}, row={snapshot.RowRect}, left={snapshot.LeftClusterRect}"
+            };
+        }
+
         if (snapshot == _latest)
         {
             return;
@@ -460,6 +489,54 @@ internal sealed class ComposerDockTracker : IDisposable
         _latest = snapshot;
         Interlocked.Increment(ref _revision);
     }
+
+    internal static ComposerDockSnapshot RefreshGeometry(
+        ComposerDockSnapshot previous, IntRect reference, IntRect composer, IntRect row)
+    {
+        var dx = composer.Left - previous.ComposerRect.Left;
+        var dy = composer.Top - previous.ComposerRect.Top;
+        return previous with
+        {
+            ReferenceRect = reference,
+            ComposerRect = composer,
+            RowRect = row,
+            LeftClusterRect = previous.LeftClusterRect.IsEmpty ? default : previous.LeftClusterRect with
+            {
+                X = previous.LeftClusterRect.X + dx,
+                Y = previous.LeftClusterRect.Y + dy
+            },
+            Failure = null
+        };
+    }
+
+    private static bool IsUiaSource(ComposerReferenceSource source) =>
+        source is ComposerReferenceSource.UiaContext
+            or ComposerReferenceSource.UiaModel
+            or ComposerReferenceSource.UiaComposer;
+
+    internal static bool IsCoherentUiaSnapshot(ComposerDockSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!IsUiaSource(snapshot.Source)
+            || snapshot.WindowHandle == 0
+            || snapshot.ReferenceRect.IsEmpty
+            || snapshot.ComposerRect.IsEmpty)
+        {
+            return false;
+        }
+
+        return ContainsWithTolerance(snapshot.ComposerRect, snapshot.ReferenceRect, 2)
+            && (snapshot.RowRect.IsEmpty
+                || ContainsWithTolerance(snapshot.ComposerRect, snapshot.RowRect, 2))
+            && (snapshot.LeftClusterRect.IsEmpty
+                || ContainsWithTolerance(snapshot.ComposerRect, snapshot.LeftClusterRect, 2));
+    }
+
+    private static bool ContainsWithTolerance(IntRect outer, IntRect inner, int tolerance) =>
+        inner.Left >= outer.Left - tolerance
+        && inner.Top >= outer.Top - tolerance
+        && inner.Right <= outer.Right + tolerance
+        && inner.Bottom <= outer.Bottom + tolerance;
 
     // ------------------------------------------------------------------ the walk
 
@@ -471,7 +548,9 @@ internal sealed class ComposerDockTracker : IDisposable
         IntPtr hwnd,
         ref AutomationElement? composer,
         ref AutomationElement? reference,
-        ref AutomationElement? model)
+        ref AutomationElement? model,
+        ref AutomationElement? editor,
+        bool rediscovered = false)
     {
         var root = AutomationElement.FromHandle(hwnd);
         if (root is null)
@@ -538,6 +617,17 @@ internal sealed class ComposerDockTracker : IDisposable
 
             childElement = TryNextSibling(walker, childElement);
             index++;
+        }
+
+        // A replaced Chromium node may still return its old rectangle while exposing
+        // no children. Do not keep reusing that detached composer until UIA expires it.
+        if (children.Count == 0 && !rediscovered)
+        {
+            composer = null;
+            reference = null;
+            model = null;
+            editor = null;
+            return Walk(hwnd, ref composer, ref reference, ref model, ref editor, rediscovered: true);
         }
 
         var contextIndex = -1;
@@ -614,7 +704,6 @@ internal sealed class ComposerDockTracker : IDisposable
         }
 
         // Left cluster: the rightmost toolbar-row control that sits left of the Context indicator.
-        var leftClusterRight = 0;
         var rowTop = contextRect.IsEmpty ? modelRect.Y : contextRect.Y;
         var rowBottom = contextRect.IsEmpty ? modelRect.Bottom : contextRect.Bottom;
         if (!modelRect.IsEmpty)
@@ -623,6 +712,7 @@ internal sealed class ComposerDockTracker : IDisposable
             rowBottom = Math.Max(rowBottom, modelRect.Bottom);
         }
 
+        var toolbarControls = new List<IntRect>();
         foreach (var candidate in children)
         {
             if (contextIndex >= 0 && candidate.Index >= contextIndex)
@@ -644,14 +734,13 @@ internal sealed class ComposerDockTracker : IDisposable
                 continue;
             }
 
-            var overlapsRow = candidate.Rect.Bottom > rowTop && candidate.Rect.Y < rowBottom;
-            if (!overlapsRow)
-            {
-                continue;
-            }
-
-            leftClusterRight = Math.Max(leftClusterRight, candidate.Rect.Right);
+            toolbarControls.Add(candidate.Rect);
         }
+        editor = children.FirstOrDefault(child => IsComposerEditorClass(child.ClassName)).Element;
+        if (editor is not null && TryReadRect(editor, out var editorRect))
+            composerRect = ResolveLiveComposerBounds(composerRect, editorRect,
+                modelRect.IsEmpty ? contextRect : modelRect);
+        var leftClusterRect = BuildLeftClusterRect(composerRect, rowTop, rowBottom, toolbarControls);
 
         var source = ComposerReferenceSource.None;
         var referenceRect = default(IntRect);
@@ -691,23 +780,60 @@ internal sealed class ComposerDockTracker : IDisposable
             referenceRect,
             modelRect.IsEmpty ? contextRect : modelRect,
             composerRect,
-            // The left cluster is recorded as a rectangle spanning from the card's left edge to the
-            // right edge of its last toolbar-row control. Its `.Right` is what the responsive policy
-            // treats as the barrier the strip must not cross.
-            leftClusterRight > composerRect.Left
-                ? new IntRect(
-                    composerRect.Left,
-                    rowTop,
-                    leftClusterRight - composerRect.Left,
-                    Math.Max(1, rowBottom - rowTop))
-                : default,
+            leftClusterRect,
             elementName,
             elementAutomationId,
             elementControlType,
             elementClassName,
             hwnd.ToInt64(),
             contextIndex,
-            null);
+            source == ComposerReferenceSource.UiaComposer
+                ? "no-toolbar children: " + string.Join("; ", children.Select(c => $"{c.ControlType}/{c.ClassName} {c.Rect}"))
+                : null);
+    }
+
+    /// <summary>
+    /// Builds the toolbar's left-control barrier from the composer edge to the rightmost control.
+    /// The composer edge is the initial maximum so negative screen coordinates are handled the same
+    /// way as positive ones.
+    /// </summary>
+    internal static IntRect BuildLeftClusterRect(
+        IntRect composerRect,
+        int rowTop,
+        int rowBottom,
+        IReadOnlyList<IntRect> toolbarControls)
+    {
+        ArgumentNullException.ThrowIfNull(toolbarControls);
+        var right = composerRect.Left;
+        foreach (var control in toolbarControls)
+        {
+            if (control.IsEmpty || control.Height <= 1
+                || control.Bottom <= rowTop || control.Y >= rowBottom)
+            {
+                continue;
+            }
+
+            right = Math.Max(right, control.Right);
+        }
+
+        return right > composerRect.Left
+            ? new IntRect(
+                composerRect.Left,
+                rowTop,
+                right - composerRect.Left,
+                Math.Max(1, rowBottom - rowTop))
+            : default;
+    }
+
+    internal static IntRect ResolveLiveComposerBounds(IntRect parent, IntRect editor, IntRect row)
+    {
+        if (parent.IsEmpty || editor.IsEmpty || row.IsEmpty
+            || ContainsWithTolerance(parent, editor, 2) && ContainsWithTolerance(parent, row, 2)) return parent;
+        // Chromium can retain the pre-generation parent's Y while its own editor and
+        // toolbar report their actual screen coordinates. Require two agreeing children.
+        if (row.Left < editor.Left || row.Right > editor.Right
+            || row.Top < editor.Bottom - 2) return parent;
+        return new IntRect(editor.Left, editor.Top, editor.Width, row.Bottom - editor.Top);
     }
 
     private readonly record struct ChildInfo(
@@ -755,7 +881,7 @@ internal sealed class ComposerDockTracker : IDisposable
             {
                 visited++;
                 if (TryReadProperties(child, out _, out _, out _, out var childClass)
-                    && string.Equals(childClass, ComposerEditorClass, StringComparison.Ordinal))
+                    && IsComposerEditorClass(childClass))
                 {
                     return TryParent(walker, child);
                 }
@@ -767,6 +893,14 @@ internal sealed class ComposerDockTracker : IDisposable
 
         return null;
     }
+
+    /// <summary>
+    /// The focused editor gains a second CSS class (`ProseMirror-focused`). Match the stable token,
+    /// not the entire class attribute, otherwise focusing the input destroys the dock reference.
+    /// </summary>
+    internal static bool IsComposerEditorClass(string className) =>
+        className.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Contains(ComposerEditorClass, StringComparer.Ordinal);
 
     /// <summary>
     /// A menu-opening button inside a composer child. The model selector's AutomationId is a
@@ -931,6 +1065,10 @@ internal sealed class ComposerDockTracker : IDisposable
         rect = default;
         try
         {
+            if (element.Current.IsOffscreen)
+            {
+                return false;
+            }
             var bounds = element.Current.BoundingRectangle;
             if (double.IsNaN(bounds.X) || double.IsInfinity(bounds.X)
                 || double.IsNaN(bounds.Y) || double.IsInfinity(bounds.Y)

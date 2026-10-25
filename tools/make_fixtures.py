@@ -17,7 +17,7 @@ Turn A model output windows (Reasoning + AgentMessage only):
     --------------------------------------------------
     model_output_ms = 4000 + 3000 = 7000 ms
     official output_tokens (turn A, from usage) = 1400
-    => turn A TPS = 1400 / 7000 * 1000 = 200.0 tok/s   (exactly)
+    => turn A TPS unavailable: tool argument generation is not timed by these windows.
 
 Turn B:
     Reasoning       20000 -> 21000 ms   = 1000 ms
@@ -52,7 +52,7 @@ EXPECT_MODERN = {
     "cache_percent": 92.72727272727273,
     "cache_display": 93,
     "display_total": "221.7K tok",  # 221700 -> one decimal + K
-    "turn_a_tps": 200.0,
+    "turn_a_tps": None,
     "turn_b_tps": 100.0,
     "last_turn_tps": 100.0,
     "turn_a_model_ms": 7000,        # 4000 + 3000, tool 5000 excluded
@@ -234,7 +234,7 @@ def derive(records):
     """Independent re-derivation, deliberately not sharing logic with the C# code."""
     st = {"input": None, "cached": None, "output": None, "total": None,
           "per_turn_out": {}, "per_turn_ms": {}, "tpss": {}, "excluded_ms": 0,
-          "turn_order": []}
+          "turn_order": [], "incomplete_timing": set()}
     for rec in records:
         t = rec.get("type")
         pl = rec.get("payload") or {}
@@ -263,10 +263,12 @@ def derive(records):
                         st["turn_order"].append(tid)
                 else:
                     st["excluded_ms"] += d
+                    if it not in ("UserMessage", "SubAgentActivity"):
+                        st["incomplete_timing"].add(tid)
     for tid in st["turn_order"]:
         ms = st["per_turn_ms"].get(tid, 0)
         out = st["per_turn_out"].get(tid, 0)
-        st["tpss"][tid] = (out / ms * 1000) if ms > 0 else None
+        st["tpss"][tid] = (out / ms * 1000) if ms > 0 and tid not in st["incomplete_timing"] else None
     return st
 
 
@@ -309,11 +311,10 @@ def main():
     failures += not check("turn A model_ms", st["per_turn_ms"][TURN_A], e["turn_a_model_ms"])
     failures += not check("turn B model_ms", st["per_turn_ms"][TURN_B], e["turn_b_model_ms"])
     failures += not check("excluded tool ms", st["excluded_ms"], e["excluded_tool_ms"])
-    failures += not check("turn A tps", round(st["tpss"][TURN_A], 6), e["turn_a_tps"])
+    failures += not check("turn A tool-call timing unavailable", st["tpss"][TURN_A], e["turn_a_tps"])
     failures += not check("turn B tps", round(st["tpss"][TURN_B], 6), e["turn_b_tps"])
     failures += not check("last turn tps", round(st["tpss"][st["turn_order"][-1]], 6), e["last_turn_tps"])
-    print(f"    note: a denominator that wrongly included the 5000 ms tool call would give "
-          f"turn A tps = {1400 / 12000 * 1000:.1f}, not 200.0")
+    print("    note: neither tool execution time nor reasoning/message-only time can time tool arguments")
 
     print("\n== fixture-legacy (token_count carrier only, Codex 0.151) ==")
     st2 = derive(read(p_legacy))

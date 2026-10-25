@@ -43,3 +43,16 @@ docs/app-server-schema/
 
 # ---------------------------------------- reference clones fetched in research
 ../_repos/
+# Local investigation captures and backups are not part of the public source.
+/docs/evidence/
+/docs/app-server-schema/
+*.log
+*.bak
+
+# Staged by package-stable.ps1, regenerated from the root source files.
+/release/ACCEPTANCE.md
+/release/LICENSE
+/release/LICENSE-codex-token-overlay
+/release/THIRD-PARTY-NOTICES.md
+/release/install.bat
+/release/install.ps1

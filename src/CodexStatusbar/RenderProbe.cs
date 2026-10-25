@@ -24,8 +24,6 @@ internal static class RenderProbe
         PropertyNameCaseInsensitive = true
     };
 
-    private const string CapsuleText = "⚡ 113 tok/s   ·   7.7M tok   ·   Cache 97%";
-
     public static int Run(string outputDirectory)
     {
         Directory.CreateDirectory(outputDirectory);
@@ -35,7 +33,7 @@ internal static class RenderProbe
 
         foreach (var theme in new[] { OverlayThemeKind.Dark, OverlayThemeKind.Light })
         {
-            foreach (var dpi in new[] { 96u, 120u, 144u })
+            foreach (var dpi in new[] { 96u, 120u, 144u, 192u })
             {
                 cases.Add(RenderCase(
                     outputDirectory,
@@ -65,6 +63,33 @@ internal static class RenderProbe
                     transparent: true,
                     editMode: true));
             }
+            for (var variant = 1; variant < OverlayPresentationBuilder.BuildMetricVariants(snapshot).Count; variant++)
+                cases.Add(RenderCase(outputDirectory, $"compact-{variant}-{Name(theme)}-144dpi",
+                    theme, 144, workingArea, snapshot, true, false, variant));
+            cases.Add(RenderCase(outputDirectory, $"cloud-{Name(theme)}-144dpi", theme, 144,
+                workingArea, snapshot with { Source = "cloud-ipc", ProseTps = 80 }, true, false));
+            foreach (var dpi in new[] { 96u, 120u, 144u, 192u })
+            {
+                var weekly = snapshot with { FiveHourRateLimit = null };
+                foreach (var width in new[] { 1702, 1100, 760, 520, 356, 276 })
+                    cases.Add(RenderCase(outputDirectory, $"header-{width}-{Name(theme)}-{dpi}dpi", theme, dpi,
+                        workingArea, weekly, true, false, headerWidthDip: width));
+                cases.Add(RenderCase(outputDirectory, $"header-cloud-356-{Name(theme)}-{dpi}dpi", theme, dpi,
+                    workingArea, weekly with { Source = "cloud-ipc", ProseTps = 32.5 }, true, false, headerWidthDip: 356));
+                var agents = weekly with { Model = "gpt-6.1-sol", AgentSpeeds =
+                    [new("a","Alpha","gpt-6-luna",82,true,true,"运行中"),
+                     new("b","Beta","gpt-6-luna",131,false,true,"运行中"),
+                     new("c","Gamma","gpt-6.1-sol",null,false,false,"已结束 · 计时不足")] };
+                foreach (var width in new[] { 1702, 760, 356, 276 })
+                {
+                    cases.Add(RenderCase(outputDirectory, $"header-agents-{width}-{Name(theme)}-{dpi}dpi", theme, dpi,
+                        workingArea, agents, true, false, headerWidthDip: width));
+                    var ended=agents with{Tps=null,Streaming=true,AgentSpeeds=agents.AgentSpeeds!
+                        .Select(a=>a with{Streaming=false,State="已结束"}).ToArray()};
+                    cases.Add(RenderCase(outputDirectory,$"header-ended-sampling-{width}-{Name(theme)}-{dpi}dpi",theme,dpi,
+                        workingArea,ended,true,false,headerWidthDip:width));
+                }
+            }
         }
 
         cases.Add(RenderWaitingCase(outputDirectory, 144));
@@ -74,14 +99,14 @@ internal static class RenderProbe
 
         var report = new
         {
-            CapsuleText,
+            CapsuleText = OverlayPresentationBuilder.BuildCapsuleText(snapshot),
             Surface = "32bppPArgb + UpdateLayeredWindow (WS_EX_LAYERED)",
             TextRasterizer = "GDI+ DrawString, TextRenderingHint.AntiAlias (grayscale)",
             Cases = cases,
             Layered = layeredHalo,
             KeyColourAlternative = halo,
-            Verdict = halo.MaxChannelSpread > layeredHalo.MaxChannelSpread
-                ? "layered surface keeps glyph edges neutral; the key-colour approach colours them"
+            Verdict = halo.MaxChannelSpread > layeredHalo.NeutralTextMaxChannelSpread
+                ? "neutral glyph edges remain grayscale; metric accents are intentional"
                 : "inconclusive on this machine"
         };
         File.WriteAllText(
@@ -114,7 +139,9 @@ internal static class RenderProbe
         IntRect workingArea,
         TokenSnapshot snapshot,
         bool transparent,
-        bool editMode)
+        bool editMode,
+        int variant = 0,
+        int headerWidthDip = 0)
     {
         using var form = new TokenStripForm();
         form.SetTransparentBackground(transparent);
@@ -124,7 +151,20 @@ internal static class RenderProbe
             DisplayField.Tps,
             DisplayField.Total,
             DisplayFieldRules.PrimaryStripMask));
+        form.SetCapsuleVariant(variant);
         var layout = CalculateLayout(form, dpi, workingArea);
+        if (headerWidthDip > 0)
+        {
+            // Keep the entire requested lane on-screen even at 200% DPI.
+            var headerArea = workingArea with { Width = Math.Max(workingArea.Width,
+                480 + ManualAttachmentRules.DipToPixels(headerWidthDip, dpi)) };
+            var host = new CodexWindowInfo(new IntPtr(1), headerArea, headerArea, null, headerArea, dpi, default);
+            var lane = new IntRect(240, 200, ManualAttachmentRules.DipToPixels(headerWidthDip, dpi),
+                ManualAttachmentRules.DipToPixels(24, dpi));
+            layout = TopBarDockTracker.CalculateLayout(host, lane, form.MeasureCapsuleWidthsDip(dpi), 100, out variant)
+                ?? throw new InvalidOperationException("Header sample failed to fit.");
+            form.SetCapsuleVariant(variant);
+        }
         form.ApplyLayout(layout);
         if (editMode)
         {
@@ -162,10 +202,11 @@ internal static class RenderProbe
             MaxChannelSpread: stats.MaxChannelSpread,
             MeanEdgeAlpha: stats.MeanEdgeAlpha,
             Geometry: LayoutGeometry(layout),
-            Presentation: form.CurrentPresentation.CapsuleText ?? string.Empty,
+            Presentation: form.CurrentPresentation.Variants[variant],
             TextInkLeft: stats.InkLeft,
             TextInkRight: stats.InkRight,
-            TextClipped: TextClipped(stats, size, transparent && !editMode));
+            TextClipped: TextClipped(stats, size, transparent && !editMode),
+            Variant: variant);
     }
 
     private static RenderProbeCaseResult RenderWaitingCase(string outputDirectory, uint dpi)
@@ -225,7 +266,9 @@ internal static class RenderProbe
             DisplayField.Total,
             DisplayFieldRules.PrimaryStripMask) with
         {
-            CapsuleText = "Cache 97%   ·   7.7M tok"
+            CapsuleText = "Cache 97%   ·   7.7M tok",
+            CapsuleVariants = ["Cache 97%   ·   7.7M tok"],
+            MetricVariants = null
         };
         form.SetPresentation(presentation);
         var layout = CalculateLayout(form, 144, new IntRect(0, 0, 2560, 1400));
@@ -486,7 +529,7 @@ internal static class RenderProbe
             using var font = new Font("Segoe UI Semibold", 12f, FontStyle.Regular, GraphicsUnit.Point);
             TextRenderer.DrawText(
                 graphics,
-                CapsuleText,
+                OverlayPresentationBuilder.BuildCapsuleText(BuildSnapshot()),
                 font,
                 new Rectangle(8, 20, 544, 50),
                 Color.White,
@@ -548,7 +591,9 @@ internal static class RenderProbe
         Streaming: true,
         Tps: 113.4,
         LastTurnTps: 113.4,
-        TpsHeld: false);
+        TpsHeld: false,
+        FiveHourRateLimit: new(26, 300, 1_900_000_000),
+        WeeklyRateLimit: new(12, 10080, 1_900_000_000));
 
     /// <summary>
     /// Screenshots the <b>real</b> window as the desktop compositor renders it — the offscreen bitmap
@@ -763,4 +808,5 @@ internal sealed record RenderProbeCaseResult(
     string Presentation,
     int TextInkLeft,
     int TextInkRight,
-    bool TextClipped);
+    bool TextClipped,
+    int Variant = 0);

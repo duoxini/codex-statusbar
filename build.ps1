@@ -25,16 +25,17 @@ if (-not $SkipTest) {
     Write-Host "`n== self test ==" -ForegroundColor Cyan
     $exe = Join-Path $root "src\CodexStatusbar\bin\$Configuration\net10.0-windows\CodexStatusbar.exe"
     if (Test-Path $exe) {
-        & $exe --self-test (Join-Path $root 'fixtures')
+        # A pipeline makes PowerShell wait for this WinExe before reading its exit code.
+        & $exe --self-test (Join-Path $root 'fixtures') | Write-Output
         if ($LASTEXITCODE -ne 0) { throw "self-test failed ($LASTEXITCODE)" }
         Write-Host "self-test exit code: $LASTEXITCODE"
 
         Write-Host "`n== position model ==" -ForegroundColor Cyan
-        & $exe --position-probe (Join-Path $env:TEMP 'codex-statusbar-position-probe.json')
+        & $exe --position-probe (Join-Path $env:TEMP 'codex-statusbar-position-probe.json') | Write-Output
         if ($LASTEXITCODE -ne 0) { throw "position probe failed ($LASTEXITCODE)" }
 
         Write-Host "`n== hotkey ==" -ForegroundColor Cyan
-        & $exe --hotkey-probe (Join-Path $env:TEMP 'codex-statusbar-hotkey-probe.json')
+        & $exe --hotkey-probe (Join-Path $env:TEMP 'codex-statusbar-hotkey-probe.json') | Write-Output
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "Ctrl+Alt+Shift+P could not be registered (another app may own it); the tray menu still works"
         }
@@ -43,18 +44,28 @@ if (-not $SkipTest) {
     }
 
     Write-Host "`n== fixture expectations ==" -ForegroundColor Cyan
-    if (Get-Command python -ErrorAction SilentlyContinue) {
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        py -3 (Join-Path $root 'tools\make_fixtures.py')
+        if ($LASTEXITCODE -ne 0) { throw "fixture checks failed ($LASTEXITCODE)" }
+    } elseif (Get-Command python -ErrorAction SilentlyContinue) {
         python (Join-Path $root 'tools\make_fixtures.py')
+        if ($LASTEXITCODE -ne 0) { throw "fixture checks failed ($LASTEXITCODE)" }
     } else {
         Write-Warning "python not found; skipped fixture checks"
     }
 }
 
 Write-Host "`n== publish ==" -ForegroundColor Cyan
-dotnet publish $proj -c $Configuration -r $RuntimeIdentifier --self-contained true -o $dist
+$staging = Join-Path $dist '.publish-staging'
+dotnet publish $proj -c $Configuration -r $RuntimeIdentifier --self-contained true -o $staging
 if ($LASTEXITCODE -ne 0) { throw "publish failed" }
 
 $exePath = Join-Path $dist 'CodexStatusbar.exe'
+try {
+    [System.IO.File]::Move((Join-Path $staging 'CodexStatusbar.exe'), $exePath, $true)
+} catch {
+    throw "Publish completed in $staging, but $exePath is in use. Stop the portable instance before replacing it. The installed stable instance does not lock this directory."
+}
 if (-not (Test-Path $exePath)) { throw "expected $exePath" }
 $size = [math]::Round((Get-Item $exePath).Length / 1MB, 2)
 Write-Host "`nOK: $exePath  ($size MB)" -ForegroundColor Green

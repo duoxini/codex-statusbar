@@ -152,6 +152,28 @@ internal static class OverlayLayoutCalculator
             ScaleOverlayDip(textWidthDip + (2 * CapsulePaddingXDip), dpi, scalePercent),
             ScaleOverlayDip(CapsuleHeightDip, dpi, scalePercent));
 
+    internal static int SelectFittingCapsuleVariant(
+        IReadOnlyList<double> textWidthsDip, int availableWidthPixels, uint dpi, int scalePercent)
+    {
+        for (var index = 0; index < textWidthsDip.Count; index++)
+        {
+            if (GetCapsuleSizeForText(textWidthsDip[index], dpi, scalePercent).Width <= availableWidthPixels)
+            {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    internal static int PreventTransientWidening(int chosen, int current, int variantCount, bool referenceMoved)
+    {
+        if (!referenceMoved || chosen < 0 || chosen >= current)
+        {
+            return chosen;
+        }
+        return current >= 0 && current < variantCount ? current : -1;
+    }
+
     /// <summary>The width the docked reference reserves for the Context indicator when only the model selector
     /// can be located, in physical pixels.</summary>
     public static int GetContextReservedPixels(uint dpi) =>
@@ -218,6 +240,11 @@ internal static class OverlayLayoutCalculator
     public static int ResolveStripLeftLimit(ComposerDockSnapshot dock, IntRect visibleHost, uint dpi)
     {
         ArgumentNullException.ThrowIfNull(dock);
+        // In a one-row composer the apparent space left of the model belongs to the
+        // editor/placeholder. Require an entire measured row above the toolbar before
+        // treating this row as a dedicated metrics lane. Both window paths share this budget.
+        if (dock.HasReference && !HasDedicatedToolbarSpace(dock))
+            return ResolveReferenceLeft(dock, visibleHost, dpi);
         if (!dock.LeftClusterRect.IsEmpty)
         {
             return dock.LeftClusterRect.Right
@@ -226,6 +253,13 @@ internal static class OverlayLayoutCalculator
 
         var origin = dock.ComposerRect.IsEmpty ? visibleHost.Left : dock.ComposerRect.Left;
         return origin + ScaleSystemDip(ComposerLeftReserveDip, dpi);
+    }
+
+    internal static bool HasDedicatedToolbarSpace(ComposerDockSnapshot dock)
+    {
+        var row = dock.RowRect.IsEmpty ? dock.ReferenceRect : dock.RowRect;
+        return !dock.ComposerRect.IsEmpty && !row.IsEmpty
+            && row.Top - dock.ComposerRect.Top >= row.Height;
     }
 
     public static Size GetCollapsedSize(
@@ -318,7 +352,7 @@ internal static class OverlayLayoutCalculator
             // The strip would sit on top of the composer's own buttons. The responsive policy is
             // expected to have shortened it already; if it still does not fit, keep it out of the way
             // rather than printing text over the toolbar.
-            desired = desired with { X = leftLimit };
+            return Hidden(host.Dpi, ExpansionDirection.Down, scalePercent);
         }
 
         var capsuleScreen = ClampToVisible(

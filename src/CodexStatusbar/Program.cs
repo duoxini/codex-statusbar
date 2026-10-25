@@ -115,6 +115,19 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+            RuntimeDiagnostics.Event("fatal domain exception: " + eventArgs.ExceptionObject);
+        try { return Run(args); }
+        catch (Exception error)
+        {
+            RuntimeDiagnostics.Event("fatal: " + error);
+            RuntimeDiagnostics.Update("FAILED", 0, false, error.Message);
+            return 1;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
         CommandLineOptions options;
         try
         {
@@ -131,6 +144,8 @@ internal static class Program
             return ProbeRunner.LastExitCode;
         }
 
+        if (InstanceControl.TryRun(args, out var controlExitCode)) return controlExitCode;
+
         // Startup registration is a plain CLI action: it needs no overlay, no tray and no mutex, and
         // it must stay usable from a script or a support session.
         if (StartupCommandLine.TryRun(args, options.SettingsPath))
@@ -138,37 +153,64 @@ internal static class Program
             return StartupCommandLine.LastExitCode;
         }
 
+        var scheduled = args.Contains("--scheduled", StringComparer.OrdinalIgnoreCase);
+        if (scheduled && !ScheduledLaunchPolicy.MayLaunchScheduled()) return 0;
+
         if (options.NoOverlay)
         {
             return HeadlessRunner.Run(options);
         }
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
         // Single instance. A logon launch, a double-click and start-monitor.bat must never produce two
-        // overlays, two trays or two IPC consumers. The second process exits quietly — except when it
-        // is a deliberate restart, which waits for the outgoing process to release the name.
+        // overlays, two trays or two IPC consumers. A second launch asks the primary to re-detect
+        // Codex and show the strip. A deliberate restart waits for the outgoing process instead.
         using var singleInstanceMutex = AcquireSingleInstance(options.RestartWait);
         if (singleInstanceMutex is null)
         {
+            if (!scheduled) ScheduledLaunchPolicy.ClearPause();
+            if (!options.RestartWait && EventWaitHandle.TryOpenExisting(AttachRequestEventName, out var request))
+            {
+                using (request) request.Set();
+            }
             return 0;
         }
 
-        Application.Run(new OverlayContext(
+        using var attachRequest = new EventWaitHandle(false, EventResetMode.AutoReset, AttachRequestEventName);
+        using var stopRequest = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceControl.StopEventName);
+        using var restartRequest = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceControl.RestartEventName);
+        ScheduledLaunchPolicy.Begin(scheduled);
+        RuntimeDiagnostics.Start();
+        bool restart;
+        do
+        {
+        using var context = new OverlayContext(
             options.SessionRoot,
             options.SettingsPath,
             new DebugDiagnostics(options.Debug),
             options.ForcedThreadId,
             options.Background,
-            options.PositionFastDebug));
+            options.PositionFastDebug,
+            attachRequest,
+            stopRequest,
+            restartRequest);
+        Application.Run(context);
+        restart = context.RestartRequested;
+        if (restart) RuntimeDiagnostics.Restart();
+        } while (restart);
+        RuntimeDiagnostics.Update("STOPPED", 0, false);
+        RuntimeDiagnostics.Event("stopped normally");
         GC.KeepAlive(singleInstanceMutex);
         return 0;
     }
 
     /// <summary>Name of the single-instance object. <c>Local\</c>: one per logon session, no admin.</summary>
     internal const string SingleInstanceMutexName = "Local\\CodexStatusbar.SingleInstance";
+    internal const string AttachRequestEventName = "Local\\CodexStatusbar.AttachRequest";
 
     private static Mutex? AcquireSingleInstance(bool waitForRestart)
     {
@@ -275,7 +317,17 @@ internal sealed record TokenSnapshot(
     long MergedModelElapsedMs = 0,
     IReadOnlyList<string>? ModelIntervals = null,
     string Carrier = "none",
-    int DedupIgnored = 0)
+    int DedupIgnored = 0,
+    RolloutStreamState.RateLimitSnapshot? FiveHourRateLimit = null,
+    RolloutStreamState.RateLimitSnapshot? WeeklyRateLimit = null,
+    double? ProseTps = null,
+    long ProseOutputTokens = 0,
+    long ProseElapsedMs = 0,
+    string? ProseMessageId = null,
+    string? Model = null,
+    DateTime? TurnStartedUtc = null,
+    IReadOnlyList<AgentThreadSpeed>? AgentSpeeds = null,
+    LocalSpeedSample? SpeedSample = null)
 {
     public double? CacheHitPercent => MetricFormat.CacheHitPercent(InputTokens, CachedInputTokens);
 
@@ -289,6 +341,8 @@ internal sealed record TokenSnapshot(
     public long UncachedInputTokens => Math.Max(0, InputTokens - CachedInputTokens);
 
     public bool HasUsage => TotalTokens > 0 || InputTokens > 0 || OutputTokens > 0;
+
+    public bool HasRateLimits => FiveHourRateLimit is not null || WeeklyRateLimit is not null;
 }
 
 internal sealed record ActiveThreadRouteStatus(
@@ -524,7 +578,7 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
         await pipe.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private void ProcessFrame(byte[] payload)
+    internal void ProcessFrame(byte[] payload)
     {
         FrameObserver?.Invoke("recv " + Encoding.UTF8.GetString(payload));
         using var document = JsonDocument.Parse(payload);
@@ -576,7 +630,7 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
         {
             if (followingElement.GetBoolean())
             {
-                _activeByWindow[key] = new ActiveConversation(conversationId, ++_sequence);
+                _activeByWindow[key] = new ActiveConversation(conversationId, hostId, ++_sequence);
             }
             else if (_activeByWindow.TryGetValue(key, out var active)
                 && active.ThreadId.Equals(conversationId, StringComparison.OrdinalIgnoreCase))
@@ -654,7 +708,8 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
     private void RecomputeActiveThread()
     {
         var nextThreadId = _activeByWindow.Values
-            .OrderByDescending(item => item.Sequence)
+            .OrderByDescending(item => item.HostId.Equals("local", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(item => item.Sequence)
             .Select(item => item.ThreadId)
             .FirstOrDefault();
         if (!string.Equals(nextThreadId, _activeThreadId, StringComparison.OrdinalIgnoreCase))
@@ -709,7 +764,7 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
     }
 
     private int _disposed;
-    private sealed record ActiveConversation(string ThreadId, long Sequence);
+    private sealed record ActiveConversation(string ThreadId, string HostId, long Sequence);
 }
 
 /// <summary>
@@ -1097,8 +1152,8 @@ internal sealed class TokenLogMonitor : IDisposable
             baselineSource = _stateRecord.TokensUsed > 0 ? "state-db" : baselineSource;
         }
 
-        var tps = tracker?.DisplayTps;
-        var lastTurnTps = tracker?.LastTurnTps;
+        var tps = state?.DisplayTps;
+        var lastTurnTps = state?.ResponseSpeeds.SawModernUsage == true ? null : tracker?.LastTurnTps;
         var warnings = state is null ? null : state.Warnings.ToArray();
         var path = _readerPath ?? string.Empty;
 
@@ -1114,6 +1169,15 @@ internal sealed class TokenLogMonitor : IDisposable
 
         var dedupIgnored = (state?.DuplicateUsageReadingsIgnored ?? 0)
             + (tracker?.DuplicateResponseSamplesIgnored ?? 0);
+        var nowUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var fiveHourRateLimit = state?.FiveHourRateLimit is { } fiveHour
+            && fiveHour.IsCurrentAt(nowUnixSeconds)
+                ? fiveHour
+                : null;
+        var weeklyRateLimit = state?.WeeklyRateLimit is { } weekly
+            && weekly.IsCurrentAt(nowUnixSeconds)
+                ? weekly
+                : null;
 
         // Re-detect while Codex is not running, so the debug log starts reporting a PID and version
         // as soon as it starts (and after a Codex restart).
@@ -1140,15 +1204,17 @@ internal sealed class TokenLogMonitor : IDisposable
             tracker?.TtftMs?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
             tps is null ? string.Empty : tps.Value.ToString("0.000", CultureInfo.InvariantCulture),
             lastTurnTps is null ? string.Empty : lastTurnTps.Value.ToString("0.000", CultureInfo.InvariantCulture),
-            tracker?.IsHeld == true ? "1" : "0",
+            state?.DisplayTpsHeld == true ? "1" : "0",
             _reader?.Offset.ToString(CultureInfo.InvariantCulture) ?? "0",
             warnings is null ? string.Empty : string.Join(',', warnings),
             _codexInfo.ProcessId.ToString(CultureInfo.InvariantCulture),
             _codexInfo.Version,
-            tracker?.StateDescription ?? "idle",
+            state?.DisplaySpeedState ?? "idle",
             tracker?.MergedModelElapsedMs.ToString(CultureInfo.InvariantCulture) ?? "0",
             state?.Carrier ?? "none",
-            dedupIgnored.ToString(CultureInfo.InvariantCulture));
+            dedupIgnored.ToString(CultureInfo.InvariantCulture),
+            RateLimitSignature(fiveHourRateLimit),
+            RateLimitSignature(weeklyRateLimit));
 
         if (signature == _cachedSignature && _lastSnapshot is not null)
         {
@@ -1177,20 +1243,30 @@ internal sealed class TokenLogMonitor : IDisposable
             tps,
             lastTurnTps,
             tracker?.TtftMs,
-            tracker?.IsHeld == true,
+            state?.DisplayTpsHeld == true,
             baselineSource,
             _selectionSource,
             _reader?.Offset ?? 0,
             warnings,
             _codexInfo.ProcessId,
             _codexInfo.Version,
-            tracker?.StateDescription ?? "idle",
+            state?.DisplaySpeedState ?? "idle",
             tracker?.MergedModelElapsedMs ?? 0,
             intervals,
             state?.Carrier ?? "none",
-            dedupIgnored);
+            dedupIgnored,
+            fiveHourRateLimit,
+            weeklyRateLimit, Model: state?.Model ?? _stateRecord?.Model, TurnStartedUtc: state?.CurrentTurnStartedUtc,
+            SpeedSample: state?.ResponseSpeeds.Sample);
         return _lastSnapshot;
     }
+
+    private static string RateLimitSignature(RolloutStreamState.RateLimitSnapshot? snapshot) =>
+        snapshot is null
+            ? string.Empty
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{snapshot.UsedPercent:0.###}/{snapshot.WindowMinutes}/{snapshot.ResetsAt}");
 
     private static DateTime SafeGetLastWriteUtc(string path)
     {

@@ -152,8 +152,10 @@ internal sealed class CodexProcessWatcher : IDisposable
     private static readonly TimeSpan ExitWaitSlice = TimeSpan.FromMilliseconds(500);
 
     private readonly object _gate = new();
+    private readonly object _detectionGate = new();
     private readonly Thread? _thread;
     private readonly CancellationTokenSource? _cancellation;
+    private int _disposed;
 
     private CodexProcessInfo _current = CodexProcessInfo.None;
     private CodexProcessInfo _cachedCodex = CodexProcessInfo.None;
@@ -239,10 +241,23 @@ internal sealed class CodexProcessWatcher : IDisposable
     /// Runs one detection right now, on the caller's thread. Used by startup (Codex may already be
     /// running) and by the tray's "Start / Attach now".
     /// </summary>
-    public CodexProcessInfo DetectNow() => Detect();
+    public CodexProcessInfo DetectNow()
+    {
+        lock (_detectionGate)
+        {
+            Interlocked.Increment(ref _detectCount);
+            Interlocked.Exchange(ref _lastDetectTicks, Stopwatch.GetTimestamp());
+            var identified = IdentifyByNames();
+            _knownCodexPids = identified.Pids;
+            _cachedCodex = identified.Anchor;
+            Publish(identified.Anchor);
+            return identified.Anchor;
+        }
+    }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try
         {
             _cancellation?.Cancel();
@@ -252,8 +267,9 @@ internal sealed class CodexProcessWatcher : IDisposable
             // Already torn down.
         }
 
-        _ = _thread;
-        _cancellation?.Dispose();
+        // The worker can still be waiting on token.WaitHandle. Dispose that handle only once
+        // the thread has left its wait, otherwise a normal exit can throw on the worker.
+        if (_thread is null || _thread.Join(1500)) _cancellation?.Dispose();
     }
 
     private void Run(CancellationToken token)
@@ -263,7 +279,11 @@ internal sealed class CodexProcessWatcher : IDisposable
             CodexProcessInfo detected;
             try
             {
-                detected = Detect();
+                lock (_detectionGate)
+                {
+                    detected = Detect();
+                    Publish(detected);
+                }
             }
             catch (Exception exception)
             {
@@ -272,11 +292,10 @@ internal sealed class CodexProcessWatcher : IDisposable
                 // back. Whatever goes wrong is recorded and the loop carries on.
                 RecordError(exception);
                 detected = CodexProcessInfo.None;
+                lock (_detectionGate) Publish(detected);
             }
 
-            Publish(detected);
-
-            if (!detected.IsRunning)
+            if (!detected.IsRunning || !detected.HasMainWindow)
             {
                 if (token.WaitHandle.WaitOne(IdlePollInterval))
                 {
@@ -313,7 +332,7 @@ internal sealed class CodexProcessWatcher : IDisposable
         Interlocked.Increment(ref _errorCount);
     }
 
-    private static void WaitForAnchorExit(int processId, CancellationToken token)
+    private void WaitForAnchorExit(int processId, CancellationToken token)
     {
         Process? process = null;
         try
@@ -330,6 +349,9 @@ internal sealed class CodexProcessWatcher : IDisposable
         {
             while (!token.IsCancellationRequested)
             {
+                // A manual re-detection may have found a newer browser while this handle still
+                // belongs to a surviving helper. Follow the published anchor on the next pass.
+                if (Current.ProcessId != processId) return;
                 if (process.WaitForExit((int)ExitWaitSlice.TotalMilliseconds))
                 {
                     return;
@@ -391,19 +413,18 @@ internal sealed class CodexProcessWatcher : IDisposable
             if (live.Count > 0)
             {
                 _lastPidSet = pids;
-                if (_cachedCodex.IsRunning && live.Contains(_cachedCodex.ProcessId))
+                if (_cachedCodex.HasMainWindow && live.Contains(_cachedCodex.ProcessId))
                 {
                     SetDecision($"known Codex process still running (PID {_cachedCodex.ProcessId})");
                     return _cachedCodex;
                 }
 
-                // The anchor exited but other Codex processes remain (a replaced browser process, or a
-                // renderer that outlived it). Keep tracking with a live one instead of reporting an
-                // exit that has not happened — and never block on a dead handle.
-                _knownCodexPids = live;
-                _cachedCodex = _cachedCodex with { ProcessId = live[0] };
-                SetDecision($"Codex still running, anchor moved to PID {live[0]}");
-                return _cachedCodex;
+                // Re-identify the window owner after a browser restart. A surviving renderer is
+                // not an attachment target, and waiting on it can miss the new browser indefinitely.
+                var replacement = IdentifyByNames();
+                _knownCodexPids = replacement.Pids;
+                _cachedCodex = replacement.Anchor;
+                return replacement.Anchor;
             }
 
             // 2. Nothing known is alive, so only a process that *appeared* can be Codex starting.

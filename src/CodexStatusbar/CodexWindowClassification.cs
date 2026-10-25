@@ -33,11 +33,12 @@ internal static class CodexWindowClassifier
         var sameProcess = candidates
             .Where(item => item.ProcessId == foreground.ProcessId && item.IsCodexProcess)
             .ToArray();
-        var host = sameProcess
-            .Where(IsHost)
-            .OrderByDescending(Area)
-            .ThenBy(item => item.Handle.ToInt64())
-            .FirstOrDefault();
+        // A foreground top-level Codex window is the exact host the user is working in. Prefer it
+        // over a larger sibling window so switching between multiple Codex windows rebinds the strip
+        // to the right one. Auxiliary Chromium surfaces still fall back to the largest real host.
+        var host = IsHost(foreground)
+            ? foreground
+            : SelectLargestHost(sameProcess);
         if (host is null)
         {
             return null;
@@ -46,7 +47,29 @@ internal static class CodexWindowClassifier
         return new CodexWindowCandidateSelection(host);
     }
 
-    private static bool IsHost(WindowCandidateFacts item) =>
+    public static CodexWindowCandidateSelection? SelectAny(
+        IReadOnlyList<WindowCandidateFacts> candidates,
+        uint expectedProcessId)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        if (expectedProcessId == 0)
+        {
+            return null;
+        }
+
+        var host = SelectLargestHost(candidates.Where(item =>
+            item.ProcessId == expectedProcessId && item.IsCodexProcess));
+        return host is null ? null : new CodexWindowCandidateSelection(host);
+    }
+
+    private static WindowCandidateFacts? SelectLargestHost(IEnumerable<WindowCandidateFacts> candidates) =>
+        candidates
+            .Where(IsHost)
+            .OrderByDescending(Area)
+            .ThenBy(item => item.Handle.ToInt64())
+            .FirstOrDefault();
+
+    internal static bool IsHost(WindowCandidateFacts item) =>
         item.IsVisible &&
         !item.IsMinimized &&
         item.OwnerHandle == IntPtr.Zero &&

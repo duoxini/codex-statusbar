@@ -5,11 +5,8 @@ namespace CodexStatusbar;
 /// <summary>
 /// "Start with Windows" for a portable, per-user app.
 ///
-/// <para><b>HKCU only.</b> <c>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</c> needs no
-/// administrator rights, starts after the user logs on, and — unlike a service — runs inside the
-/// interactive session, which is the only place UI Automation, <c>~/.codex</c> and
-/// <c>\\.\pipe\codex-ipc</c> are reachable. Nothing here ever writes HKLM, a service, a scheduled
-/// task, or a shortcut.</para>
+/// <para>A limited current-user interactive logon task starts the companion independently of the
+/// calling terminal. The old HKCU Run value is migrated only after task registration succeeds.</para>
 ///
 /// <para><b>Explicitly not a service.</b> The overlay is a desktop companion: it must see the same
 /// desktop the user sees. A service would run in session 0 and could read none of it.</para>
@@ -22,7 +19,7 @@ internal static class StartupManager
     public const string ValueName = "CodexStatusbar";
 
     /// <summary>What the registry launches. The tray's "Start with Windows" writes exactly this.</summary>
-    public const string BackgroundArgument = "--background";
+    public const string BackgroundArgument = "--background --scheduled";
 
     /// <summary>
     /// The command line for a given executable. The path is always quoted: an unquoted
@@ -58,15 +55,28 @@ internal static class StartupManager
     }
 
     /// <summary>True when the registered command already runs this exact executable.</summary>
-    public static bool PathMatches(string? command, string executablePath) =>
-        ParseExecutablePath(command) is { } registered
-        && string.Equals(
-            Path.GetFullPath(registered),
-            Path.GetFullPath(executablePath),
-            StringComparison.OrdinalIgnoreCase);
+    public static bool PathMatches(string? command, string executablePath)
+    {
+        try
+        {
+            return ParseExecutablePath(command) is { } registered
+                && Path.IsPathFullyQualified(registered) && Path.IsPathFullyQualified(executablePath)
+                && string.Equals(Path.GetFullPath(registered), Path.GetFullPath(executablePath), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException) { return false; }
+    }
+
+    internal static string ResolveStartupPath(string executablePath) =>
+        File.Exists(ScheduledStartup.InstalledExecutable) ? ScheduledStartup.InstalledExecutable : executablePath;
 
     /// <summary>The raw Run value, or null when "Start with Windows" is off.</summary>
     public static string? Read()
+    {
+        var task = ScheduledStartup.Read();
+        return task.Exists ? task.Command : ReadLegacy();
+    }
+
+    internal static string? ReadLegacy()
     {
         try
         {
@@ -80,8 +90,13 @@ internal static class StartupManager
         }
     }
 
-    public static bool Enable(string executablePath, out string? error) =>
-        Write(BuildCommand(executablePath), out error);
+    public static bool Enable(string executablePath, out string? error)
+    {
+        if (!ScheduledStartup.Enable(ResolveStartupPath(executablePath), out error)) return false;
+        // Keep the working legacy registration if task creation fails. Remove duplicates only
+        // after the new task has been successfully registered.
+        return DisableLegacy(out error);
+    }
 
     public static bool Write(string command, out string? error)
     {
@@ -107,6 +122,14 @@ internal static class StartupManager
     }
 
     public static bool Disable(out string? error)
+    {
+        var taskOk = ScheduledStartup.Disable(out var taskError);
+        var legacyOk = DisableLegacy(out var legacyError);
+        error = taskError ?? legacyError;
+        return taskOk && legacyOk;
+    }
+
+    private static bool DisableLegacy(out string? error)
     {
         error = null;
         try
@@ -136,12 +159,15 @@ internal static class StartupManager
     /// <summary>What the registry says right now, for <c>--startup-status</c> and the debug block.</summary>
     public static StartupStatus Describe(string executablePath)
     {
-        var command = Read();
+        var task = ScheduledStartup.Read();
+        var command = task.Exists ? task.Command : ReadLegacy();
         return new StartupStatus(
-            Enabled: command is not null,
+            Enabled: task.Exists ? task.Enabled : command is not null,
             Command: command,
             ExecutablePath: executablePath,
-            PathMatches: command is not null && PathMatches(command, executablePath));
+            PathMatches: command is not null && PathMatches(command, ResolveStartupPath(executablePath)),
+            Provider: task.Exists ? "Task Scheduler (current user, interactive, limited)" : "legacy HKCU Run",
+            LastRunTime: task.LastRunTime, LastResult: task.LastResult, Error: task.Error);
     }
 }
 
@@ -149,7 +175,11 @@ internal readonly record struct StartupStatus(
     bool Enabled,
     string? Command,
     string ExecutablePath,
-    bool PathMatches)
+    bool PathMatches,
+    string Provider = "legacy HKCU Run",
+    DateTime? LastRunTime = null,
+    int? LastResult = null,
+    string? Error = null)
 {
     /// <summary>
     /// What to do to the registry so it agrees with the settings — the whole decision table in one
@@ -178,6 +208,7 @@ internal readonly record struct StartupStatus(
         }
 
         return StartupManager.PathMatches(registeredCommand, executablePath)
+            && string.Equals(registeredCommand.Trim(), StartupManager.BuildCommand(executablePath), StringComparison.OrdinalIgnoreCase)
             ? StartupRegistryAction.None
             : StartupRegistryAction.RepairPath;
     }
@@ -216,13 +247,14 @@ internal static class StartupCoordinator
         var desired = configured ? settings.StartWithWindows : true;
         var firstRun = !configured;
         var registered = StartupManager.Read();
-        var action = StartupStatus.ResolveAction(configured, settings.StartWithWindows, registered, executablePath);
+        var action = StartupStatus.ResolveAction(configured, settings.StartWithWindows, registered,
+            StartupManager.ResolveStartupPath(executablePath));
 
         string? error = null;
         var outcome = action switch
         {
             StartupRegistryAction.Enable => StartupManager.Enable(executablePath, out error)
-                ? "enabled (first run)"
+                ? (firstRun ? "enabled (first run)" : "enabled (registration repaired)")
                 : "enable failed",
             StartupRegistryAction.RepairPath => StartupManager.Enable(executablePath, out error)
                 ? "enabled (path repaired)"
@@ -235,7 +267,7 @@ internal static class StartupCoordinator
 
         // Intent is what the settings keep; the registry is re-read so the reported state is the
         // truth, not the intention. A transient write failure must not silently flip the preference.
-        var effective = StartupManager.Read() is not null;
+        var effective = StartupManager.Describe(executablePath).Enabled;
         settingsChanged = firstRun || settings.StartWithWindows != desired;
         settings.StartWithWindows = desired;
         settings.StartupConfigured = true;
@@ -256,7 +288,7 @@ internal static class StartupCoordinator
 
         settings.StartWithWindows = enabled;
         settings.StartupConfigured = true;
-        var effective = StartupManager.Read() is not null;
+        var effective = StartupManager.Describe(executablePath).Enabled;
 
         return new StartupApplyResult(
             effective,
@@ -321,19 +353,20 @@ internal static class StartupCommandLine
         }
 
         var loaded = OverlaySettings.Load(settingsPath);
+        if (install) ScheduledLaunchPolicy.ClearPause();
         var result = StartupCoordinator.SetEnabled(loaded, executable, enabled: install);
         loaded.Save(settingsPath);
 
         Console.WriteLine(
             $"{(install ? "install-startup" : "uninstall-startup")}: {result.Outcome}");
-        Console.WriteLine($"  value:    HKCU\\{StartupManager.RunKeyPath}\\{StartupManager.ValueName}");
-        Console.WriteLine($"  command:  {StartupManager.BuildCommand(executable)}");
+        Console.WriteLine($"  task:     {ScheduledStartup.TaskName}");
+        Console.WriteLine($"  command:  {StartupManager.BuildCommand(StartupManager.ResolveStartupPath(executable))}");
         if (result.Error is { Length: > 0 } error)
         {
             Console.Error.WriteLine($"  error:    {error}");
         }
 
-        LastExitCode = result.Error is null ? 0 : 3;
+        LastExitCode = result.Error is null && result.RegistryEnabled == install ? 0 : 3;
         return true;
     }
 
@@ -341,15 +374,21 @@ internal static class StartupCommandLine
     {
         var status = StartupManager.Describe(executable);
         Console.WriteLine($"Start with Windows: {(status.Enabled ? "enabled" : "disabled")}");
-        Console.WriteLine($"Registry path:      HKEY_CURRENT_USER\\{StartupManager.RunKeyPath}");
-        Console.WriteLine($"Value name:         {StartupManager.ValueName}");
+        Console.WriteLine($"Startup provider:   {status.Provider}");
+        Console.WriteLine($"Task name:          {ScheduledStartup.TaskName}");
         Console.WriteLine($"Command:            {status.Command ?? "(absent)"}");
         Console.WriteLine($"Current exe:        {executable}");
         Console.WriteLine($"Path matches:       {(status.Enabled ? (status.PathMatches ? "yes" : "no") : "n/a")}");
+        Console.WriteLine($"Target exists:      {File.Exists(StartupManager.ParseExecutablePath(status.Command))}");
+        Console.WriteLine($"Last task launch:   {status.LastRunTime?.ToString("o") ?? "not recorded"}");
+        Console.WriteLine($"Last task result:   {(status.LastResult is { } result ? $"0x{result:X8}" : "not recorded")}");
+        Console.WriteLine($"Startup error:      {status.Error ?? "none"}");
+        Console.WriteLine($"Runtime status:     {RuntimeDiagnostics.StatusPath}");
+        Console.WriteLine($"Automatic recovery: {(ScheduledLaunchPolicy.IsPaused ? "paused for this Windows logon" : "armed; bounded periodic recovery")}");
         Console.WriteLine(
             $"Settings:           startWithWindows={settings.StartWithWindows.ToString().ToLowerInvariant()} "
             + $"startupConfigured={settings.StartupConfigured.ToString().ToLowerInvariant()}");
-        Console.WriteLine($"Admin required:     no (HKCU only)");
+        Console.WriteLine("Admin required:     no (current user, least privilege)");
     }
 
     private static bool Has(IReadOnlyList<string> args, string flag) =>

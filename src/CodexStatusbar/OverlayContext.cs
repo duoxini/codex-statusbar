@@ -6,10 +6,20 @@ namespace CodexStatusbar;
 internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 {
     private readonly OverlaySettings _settings;
+    private readonly WindowOverlayCoordinator _windowOverlays;
+    private readonly TopBarDockTracker _topBarTracker = new();
+    private readonly CloudMetricsMonitor _cloudMetrics = new();
+    private readonly AccountQuotaMonitor _accountQuota = new();
+    private IReadOnlyList<CodexWindowTarget> _knownWindows = [];
+    private readonly CodexForegroundCapture _foregroundCapture = new();
     private readonly CodexIpcActiveThreadMonitor _routeMonitor = new();
     private readonly CodexProcessWatcher _watcher;
     private readonly LifecycleController _lifecycle;
     private readonly bool _background;
+    private readonly EventWaitHandle? _attachRequest;
+    private readonly EventWaitHandle? _stopRequest;
+    private readonly EventWaitHandle? _restartRequest;
+    internal bool RestartRequested { get; private set; }
     private readonly string _modeLabel;
     private readonly string _sessionRoot;
     private readonly string _executablePath;
@@ -127,18 +137,25 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         DebugDiagnostics? debug = null,
         string? forcedThreadId = null,
         bool background = false,
-        bool positionDiagnostics = false)
+        bool positionDiagnostics = false,
+        EventWaitHandle? attachRequest = null,
+        EventWaitHandle? stopRequest = null,
+        EventWaitHandle? restartRequest = null)
     {
         _settingsPath = settingsPath;
         _debug = debug ?? new DebugDiagnostics(false);
         _forcedThreadId = forcedThreadId;
         _background = background;
+        _attachRequest = attachRequest;
+        _stopRequest = stopRequest;
+        _restartRequest = restartRequest;
         _positionDiagnostics = positionDiagnostics;
         _modeLabel = background ? "background" : "interactive";
         _sessionRoot = sessionRoot;
         _executablePath = StartupCommandLine.ResolveExecutablePath();
 
         _settings = OverlaySettings.Load(_settingsPath);
+        _windowOverlays = new WindowOverlayCoordinator(sessionRoot, _settings, _debug, _cloudMetrics);
 
         // "Start with Windows" is reconciled once per launch, here, in both modes. This is what makes
         // the first run of this build opt in, and what upgrades a stale Run path after the exe moves.
@@ -176,19 +193,18 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             ApplyTheme);
 
         var menu = new ContextMenuStrip();
-
         // Lifecycle status first: with the watcher running these two lines answer "is Codex up, and is
         // the strip attached to it" without opening the debug log.
         _statusCodexItem = new ToolStripMenuItem("Codex：检测中…") { Enabled = false };
         _statusBarItem = new ToolStripMenuItem("状态条：启动中…") { Enabled = false };
-        var statusMenu = new ToolStripMenuItem("Status  ·  状态");
+        var statusMenu = new ToolStripMenuItem("运行状态");
         statusMenu.DropDownItems.Add(_statusCodexItem);
         statusMenu.DropDownItems.Add(_statusBarItem);
         menu.Items.Add(statusMenu);
         menu.Items.Add(new ToolStripSeparator());
 
         _sessionMenuItem = new ToolStripMenuItem("会话：等待数据") { Enabled = false };
-        menu.Items.Add(_sessionMenuItem);
+        statusMenu.DropDownItems.Add(_sessionMenuItem);
         _pinSessionMenuItem = new ToolStripMenuItem("锁定当前会话") { Enabled = false, CheckOnClick = true };
         _pinSessionMenuItem.CheckedChanged += (_, _) =>
         {
@@ -199,24 +215,18 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
             _pinSessionMenuItem.Text = _pinSessionMenuItem.Checked ? "已锁定当前会话" : "锁定当前会话";
         };
-        menu.Items.Add(_pinSessionMenuItem);
         menu.Items.Add(new ToolStripSeparator());
 
         _adjustManualMenuItem = new ToolStripMenuItem("Adjust Position  ·  调整位置");
         _adjustManualMenuItem.Click += (_, _) => BeginManualEditing();
-        menu.Items.Add(_adjustManualMenuItem);
         _saveManualMenuItem = new ToolStripMenuItem("Lock Position  ·  锁定位置") { Visible = false };
         _saveManualMenuItem.Click += (_, _) => SaveManualEditing();
-        menu.Items.Add(_saveManualMenuItem);
         _cancelManualMenuItem = new ToolStripMenuItem("取消调整") { Visible = false };
         _cancelManualMenuItem.Click += (_, _) => CancelManualEditing();
-        menu.Items.Add(_cancelManualMenuItem);
         _resetManualMenuItem = new ToolStripMenuItem("Reset Position  ·  重置位置");
         _resetManualMenuItem.Click += (_, _) => ResetManualPlacement();
-        menu.Items.Add(_resetManualMenuItem);
 
         _positionInfoMenuItem = new ToolStripMenuItem("位置：--") { Enabled = false };
-        menu.Items.Add(_positionInfoMenuItem);
 
         // The manual counterpart of --position-fast-debug: it only changes how often the
         // [position-performance] block is summarised, so it stays useful without a restart. It needs the
@@ -239,14 +249,12 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _debug.Event($"position diagnostics {(_positionDiagnostics ? "on (1 s summaries)" : "off")}");
             ReportPositionPerformance(DateTime.UtcNow);
         };
-        menu.Items.Add(_positionDiagnosticsMenuItem);
 
         var anchorMenu = new ToolStripMenuItem("Anchor  ·  锚点");
         foreach (var anchor in AnchorPoints)
         {
             AddAnchorPointMenu(anchorMenu, anchor);
         }
-        menu.Items.Add(anchorMenu);
 
         var positionModeMenu = new ToolStripMenuItem("Position  ·  定位");
         AddPositionModeMenu(
@@ -261,13 +269,32 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             positionModeMenu,
             "Fixed on Screen  ·  固定屏幕位置",
             OverlayPositionMode.FixedScreen);
-        menu.Items.Add(positionModeMenu);
 
         var themeMenu = new ToolStripMenuItem("主题");
-        AddThemeMenu(themeMenu, "Auto  ·  跟随系统", OverlayThemePreference.Auto);
-        AddThemeMenu(themeMenu, "Dark  ·  深色文字", OverlayThemePreference.Dark);
-        AddThemeMenu(themeMenu, "Light  ·  浅色文字", OverlayThemePreference.Light);
-        menu.Items.Add(themeMenu);
+        AddThemeMenu(themeMenu, "自动", OverlayThemePreference.Auto);
+        AddThemeMenu(themeMenu, "深色文字", OverlayThemePreference.Dark);
+        AddThemeMenu(themeMenu, "浅色文字", OverlayThemePreference.Light);
+        var appearanceMenu = new ToolStripMenuItem("外观");
+        appearanceMenu.DropDownItems.Add(themeMenu);
+        menu.Items.Add(appearanceMenu);
+
+        var composerDisplayItem = new ToolStripMenuItem("在输入框内显示")
+        {
+            CheckOnClick = true,
+            Checked = _settings.PositionMode == OverlayPositionMode.ComposerContextLeft,
+            ToolTipText = "勾选：输入框底栏；取消勾选：顶部标签栏（推荐）"
+        };
+        composerDisplayItem.CheckedChanged += (_, _) =>
+        {
+            _settings.PositionMode = composerDisplayItem.Checked
+                ? OverlayPositionMode.ComposerContextLeft : OverlayPositionMode.TopBar;
+            _settings.Save(_settingsPath);
+            _dockTracker.Enabled = !string.IsNullOrWhiteSpace(_forcedThreadId) && composerDisplayItem.Checked;
+            _dockTracker.RequestResync();
+            _debug.Event($"display position: {_settings.PositionMode}");
+            Tick();
+        };
+        menu.Items.Add(composerDisplayItem);
 
         _transparencyMenuItem = new ToolStripMenuItem("透明背景") { CheckOnClick = true };
         _transparencyMenuItem.Checked = _settings.TransparentBackground;
@@ -277,7 +304,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _settings.Save(_settingsPath);
             RefreshTransparencyMode();
         };
-        menu.Items.Add(_transparencyMenuItem);
+        appearanceMenu.DropDownItems.Add(_transparencyMenuItem);
 
         // Off by default. Docked inside the composer the strip uses Codex's own text colour on Codex's
         // own background, so the shadow adds nothing but a halo; this exists so it can be turned back
@@ -290,7 +317,6 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _settings.Save(_settingsPath);
             _form.SetTextShadow(_settings.TextShadow);
         };
-        menu.Items.Add(_textShadowMenuItem);
         menu.Items.Add(new ToolStripSeparator());
 
         _traditionalMenuItem = new ToolStripMenuItem("传统定位");
@@ -298,7 +324,6 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         AddAnchorMenu(_traditionalMenuItem, "自动吸附", AnchorMode.Auto);
         AddAnchorMenu(_traditionalMenuItem, "窗口内右上", AnchorMode.InsideTopRight);
         AddAnchorMenu(_traditionalMenuItem, "窗口内右下", AnchorMode.InsideBottomRight);
-        menu.Items.Add(_traditionalMenuItem);
         menu.Items.Add(new ToolStripSeparator());
 
         var collapsedFieldsMenu = new ToolStripMenuItem("收起时显示");
@@ -312,19 +337,20 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         }
         collapsedFieldsMenu.DropDownItems.Add(primaryMenu);
         collapsedFieldsMenu.DropDownItems.Add(secondaryMenu);
-        menu.Items.Add(collapsedFieldsMenu);
+        var contentMenu = new ToolStripMenuItem("显示内容");
+        contentMenu.DropDownItems.Add(collapsedFieldsMenu);
+        menu.Items.Add(contentMenu);
 
         var fieldsMenu = new ToolStripMenuItem("显示字段");
         foreach (var field in DisplayFieldRules.Ordered)
         {
             AddVisibleFieldMenu(fieldsMenu, OverlayPresentationBuilder.GetFieldMenuText(field), field);
         }
-        menu.Items.Add(fieldsMenu);
+
         menu.Items.Add(new ToolStripSeparator());
 
         _detailMenuItem = new ToolStripMenuItem("详情面板  ·  展开 / 收起");
         _detailMenuItem.Click += (_, _) => ToggleDetailPanel();
-        menu.Items.Add(_detailMenuItem);
 
         _visibilityMenuItem = new ToolStripMenuItem("暂时隐藏");
         _visibilityMenuItem.Click += (_, _) =>
@@ -348,19 +374,25 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
         // Lifecycle controls. "Start with Windows" is a toggle onto HKCU\...\Run — no elevation, and
 // the state shown is the registry's, not an intention.
-        _startWithWindowsItem = new ToolStripMenuItem("Start with Windows  ·  开机自动启动")
+        _startWithWindowsItem = new ToolStripMenuItem("开机启动")
         {
             CheckOnClick = true,
             Checked = _startupRegistryEnabled
         };
-        _startWithWindowsItem.CheckedChanged += (_, _) => ToggleStartWithWindows(_startWithWindowsItem.Checked);
+        _startWithWindowsItem.Click += (_, _) => ToggleStartWithWindows(_startWithWindowsItem.Checked);
         menu.Items.Add(_startWithWindowsItem);
+        menu.Opening += (_, _) =>
+        {
+            var startup = StartupManager.Describe(_executablePath);
+            _startupRegistryEnabled = startup.Enabled;
+            _startWithWindowsItem.Checked = startup.Enabled;
+            _startWithWindowsItem.ToolTipText = startup.Error ?? startup.Provider;
+        };
 
         var attachNowItem = new ToolStripMenuItem("Start / Attach now  ·  立即检测并附着");
         attachNowItem.Click += (_, _) => AttachNow();
-        menu.Items.Add(attachNowItem);
 
-        var restartItem = new ToolStripMenuItem("Restart Statusbar  ·  重启状态条");
+        var restartItem = new ToolStripMenuItem("重启状态条");
         restartItem.Click += (_, _) => RestartOverlay();
         menu.Items.Add(restartItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -369,9 +401,15 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         exitItem.Click += (_, _) => ExitOverlay();
         menu.Items.Add(exitItem);
 
+        // Collapse separators left by removal of legacy positioning controls.
+        for (var i = menu.Items.Count - 1; i >= 0; i--)
+            if (menu.Items[i] is ToolStripSeparator && (i == 0
+                || i == menu.Items.Count - 1 || menu.Items[i - 1] is ToolStripSeparator))
+                menu.Items.RemoveAt(i);
+
         _trayIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Information,
+            Icon = TrayIconResources.Create(),
             Text = "Codex Token 状态条",
             Visible = true,
             ContextMenuStrip = menu
@@ -386,7 +424,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         _form.EditSaveRequested += (_, _) => SaveManualEditing();
         _form.EditCancelRequested += (_, _) => CancelManualEditing();
         _hotkey.Pressed += (_, _) => ToggleManualEditing();
-        _hotkey.TryRegister();
+        // Automatic attachment has no manual-position hotkey.
         _menuReady = true;
         UpdateAnchorChecks();
         UpdateManualMenuState();
@@ -428,6 +466,24 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         };
         _anchorItems[mode] = item;
         menu.DropDownItems.Add(item);
+    }
+
+    private bool CurrentWindowHasExplicitBinding => _currentTarget is { } target
+        && _windowOverlays.Resolve(target.HostWindow.Handle.ToInt64(), _watcher.Current.ProcessId) is not null;
+
+    private static string BindingThreadName(StateThreadRecord thread)
+    {
+        var title = thread.DisplayName;
+        if (string.IsNullOrWhiteSpace(thread.Name))
+        {
+            const string marker = "## My request:";
+            var start = title.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (start >= 0) title = title[(start + marker.Length)..].Trim();
+        }
+        title = title.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (title == thread.Id || title.Length == 0) title = "未命名会话";
+        if (title.Length > 48) title = title[..48] + "…";
+        return title.Replace("&", "&&", StringComparison.Ordinal);
     }
 
     private void AddVisibleFieldMenu(ToolStripMenuItem parent, string text, DisplayField field)
@@ -599,14 +655,14 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
         var editing = _manualAttachment.IsEditing;
         _adjustManualMenuItem.Visible = !editing;
-        _adjustManualMenuItem.Enabled = !editing && _currentTarget is not null;
+        _adjustManualMenuItem.Enabled = !editing && _currentTarget is not null && !CurrentWindowHasExplicitBinding;
         _saveManualMenuItem.Visible = editing;
         _saveManualMenuItem.Enabled = editing && CanCommitEditPosition;
         _cancelManualMenuItem.Visible = editing;
         _cancelManualMenuItem.Enabled = editing;
         _resetManualMenuItem.Enabled = !editing;
         _traditionalMenuItem.Enabled = !editing;
-        _detailMenuItem.Enabled = !editing;
+        _detailMenuItem.Enabled = !editing && !CurrentWindowHasExplicitBinding;
         _transparencyMenuItem.Checked = _settings.TransparentBackground;
         if (_textShadowMenuItem is not null)
         {
@@ -684,7 +740,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
     {
         if (_executablePath.Length == 0)
         {
-            _startupRegistryEnabled = StartupManager.Read() is not null;
+            _startupRegistryEnabled = StartupManager.Describe(_executablePath).Enabled;
             _startupOutcome = "startup registration: not evaluated (running under the .NET host)";
             return;
         }
@@ -694,6 +750,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         _startupOutcome = "startup registration: " + result.Outcome
             + (result.FirstRunOptIn ? " (first run; on by default, the tray can turn it off)" : string.Empty)
             + (result.Error is { Length: > 0 } error ? " — " + error : string.Empty);
+        RuntimeDiagnostics.Event(_startupOutcome);
         if (changed)
         {
             _settings.Save(_settingsPath);
@@ -729,6 +786,10 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
     private void AttachSubsystems(CodexProcessInfo info)
     {
         _routeMonitor.Start();
+        _cloudMetrics.AccountQuota = _accountQuota;
+        var quotaExecutable = Path.Combine(Path.GetDirectoryName(info.ExecutablePath) ?? "", "resources", "codex.exe");
+        _accountQuota.Start(quotaExecutable);
+        _cloudMetrics.Start();
         _monitor ??= CreateMonitor();
         _dockTracker.Enabled = _settings.PositionMode == OverlayPositionMode.ComposerContextLeft;
 
@@ -789,6 +850,8 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         EnsurePositionTimerState();
         _dockTracker.Enabled = false;
         _routeMonitor.Stop();
+        _cloudMetrics.Stop();
+        _accountQuota.Dispose();
         _monitor?.Dispose();
         _monitor = null;
         CollapseAndHide();
@@ -865,6 +928,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         ApplyAccurateCadence();
         EnsurePositionTimerState();
         ReportPositionPerformance(nowUtc);
+        RefreshRuntimeStatus();
     }
 
     /// <summary>
@@ -1191,6 +1255,8 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
     private void WriteLifecycleBlock()
     {
+        RuntimeDiagnostics.Update(_lifecycle.StateName, _watcher.Current.ProcessId,
+            _form.Visible || _windowOverlays.AnyVisible, _watcher.LastError, _windowOverlays.Placements);
         if (!_debug.Enabled)
         {
             return;
@@ -1201,7 +1267,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _modeLabel,
             "primary",
             _startupRegistryEnabled ? "enabled" : "disabled",
-            _executablePath.Length > 0 ? StartupManager.BuildCommand(_executablePath) : "(unknown exe)",
+            StartupManager.Read() ?? "(not registered)",
             _lifecycle.StateName,
             codex.IsRunning,
             codex.ProcessId,
@@ -1212,7 +1278,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _lifecycle.IpcConnected,
             _lifecycle.SessionReady,
             _lifecycle.UiaReady,
-            _form.Visible,
+            _form.Visible || _windowOverlays.AnyVisible,
             _watcher.LastDecision,
             _watcher.DetectCount,
             _watcher.MillisecondsSinceLastDetect,
@@ -1220,8 +1286,13 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _watcher.LastError)));
     }
 
+    private void RefreshRuntimeStatus()=>RuntimeDiagnostics.Refresh(_lifecycle.StateName,
+        _watcher.Current.ProcessId,_form.Visible||_windowOverlays.AnyVisible,
+        _watcher.LastError,_windowOverlays.Placements);
+
     private void ToggleStartWithWindows(bool enabled)
     {
+        if (enabled) ScheduledLaunchPolicy.ClearPause();
         if (_executablePath.Length == 0)
         {
             _startWithWindowsItem.Checked = _startupRegistryEnabled;
@@ -1246,7 +1317,10 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
     private void AttachNow()
     {
-        _debug.Event("manual attach requested from the tray");
+        _debug.Event("attach requested: re-detecting Codex and restoring visibility");
+        RuntimeDiagnostics.Event("attach requested");
+        _manuallyHidden = false;
+        _visibilityMenuItem.Text = "暂时隐藏";
         _watcher.DetectNow();
         _lifecycle.RequestImmediateAttach();
         Tick();
@@ -1254,32 +1328,9 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
     private void RestartOverlay()
     {
-        _debug.Event("restart requested from the tray");
-        var executable = _executablePath.Length > 0 ? _executablePath : Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(executable))
-        {
-            return;
-        }
-
-        try
-        {
-            var arguments = Environment.GetCommandLineArgs()
-                .Skip(1)
-                .Where(argument => !argument.Equals("--restart-wait", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            arguments.Add("--restart-wait");
-            Process.Start(new ProcessStartInfo(executable, string.Join(' ', arguments))
-            {
-                UseShellExecute = false
-            });
-        }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception
-            or IOException or InvalidOperationException)
-        {
-            _debug.Event("restart failed: " + exception.Message);
-            return;
-        }
-
+        // Keep the scheduled root process alive so crash recovery continues to supervise it.
+        // Recreate the complete context after its resources have been disposed.
+        RestartRequested = true;
         ExitOverlay();
     }
 
@@ -1306,13 +1357,20 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         finally
         {
             _inTick = false;
-            UpdatePositionPipeline();
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                UpdatePositionPipeline();
+                RefreshRuntimeStatus(); // Publish after actual placement/show/hide, not the old state before this tick.
+            }
         }
     }
 
     private void TickCore()
     {
-        _lifecycle.OverlayVisible = _form.Visible;
+        if (_stopRequest?.WaitOne(0) == true) { ExitOverlay(); return; }
+        if (_restartRequest?.WaitOne(0) == true) { RestartOverlay(); return; }
+        if (_attachRequest?.WaitOne(0) == true) AttachNow();
+        _lifecycle.OverlayVisible = _form.Visible || _windowOverlays.AnyVisible;
 
         // The lifecycle decides first whether anything Codex-specific runs at all this tick. While
         // Codex is absent this is the entire tick: a process check, two tray labels and a return.
@@ -1323,7 +1381,10 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             ipcConnected: _pendingRouteStatus.IsConnected,
             sessionReady: !string.IsNullOrWhiteSpace(_pendingThreadId)
                 || _monitor?.ActiveThreadId is not null,
-            uiaReady: _dockTracker.Latest.Source != ComposerReferenceSource.None,
+            uiaReady: string.IsNullOrWhiteSpace(_forcedThreadId)
+                ? _windowOverlays.HasReadyPlacement
+                : _settings.PositionMode == OverlayPositionMode.TopBar
+                    ? _topBarTracker.HasReference : _dockTracker.Latest.Source != ComposerReferenceSource.None,
             nowUtc: nowUtc);
         ApplyLifecycleTickInterval();
         UpdateLifecycleMenuText();
@@ -1344,10 +1405,21 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         {
             // WAITING_FOR_CODEX: no IPC reconnect loop, no rollout scan, no UIA, no Codex theme poll.
             _dockTracker.Enabled = false;
+            _knownWindows = [];
+            _foregroundCapture.Watch(0);
+            _windowOverlays.Tick(_knownWindows, true, OverlayThemePalette.For(_effectiveTheme));
             return;
         }
 
-        RequestBackgroundPoll();
+        _knownWindows = CodexWindowLocator.GetAllCodexTargets(_watcher.Current.ProcessId);
+        _foregroundCapture.Watch(_watcher.Current.ProcessId);
+        var automaticWindows = string.IsNullOrWhiteSpace(_forcedThreadId);
+        _windowOverlays.Tick(automaticWindows ? _knownWindows : [], _manuallyHidden,
+            OverlayThemePalette.For(_effectiveTheme));
+        _dockTracker.Enabled = !automaticWindows
+            && _settings.PositionMode == OverlayPositionMode.ComposerContextLeft;
+
+        if (!string.IsNullOrWhiteSpace(_forcedThreadId)) RequestBackgroundPoll();
 
         // Codex's appearance setting can be changed while the overlay runs; the source caches the
         // config read, so this polls cheaply about every ten seconds.
@@ -1355,6 +1427,21 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         {
             _themeRefreshTicks = 0;
             RefreshEffectiveTheme();
+        }
+
+        if (string.IsNullOrWhiteSpace(_forcedThreadId))
+        {
+            if (CodexWindowLocator.TryGetForegroundCodexTarget(out var activeWindow))
+                _currentTarget = activeWindow;
+            else if (_currentTarget is null || !_knownWindows.Any(window =>
+                window.HostWindow.Handle == _currentTarget.HostWindow.Handle))
+                _currentTarget = _knownWindows.FirstOrDefault();
+            var active = _currentTarget is null ? null : _windowOverlays.ResolveThread(
+                _currentTarget.HostWindow.Handle.ToInt64(), _watcher.Current.ProcessId);
+            _sessionMenuItem.Text = active is null ? "会话：等待唯一匹配" : "自动跟随：" + active.DisplayName;
+            _trayIcon.Text = TrimTrayText(active is null ? "Codex 状态条 · 自动识别窗口" : "Codex · " + active.DisplayName);
+            _form.Hide();
+            return;
         }
 
         if (_pendingRouteStatus.Version != _observedRouteVersion)
@@ -1424,7 +1511,34 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             return;
         }
 
-        if (_manuallyHidden || !CodexWindowLocator.TryGetForegroundCodexTarget(out var target))
+        if (_manuallyHidden)
+        {
+            CollapseAndHide();
+            UpdateManualMenuState();
+            return;
+        }
+
+        // Prefer the Codex window the user just activated. When focus moves to another application,
+        // keep following the last confirmed host instead of hiding. If the overlay started while
+        // Codex was already in the background, fall back to a verified host in the watched process.
+        CodexWindowTarget? target = null;
+        if (CodexWindowLocator.TryGetForegroundCodexTarget(out var foregroundTarget))
+        {
+            target = foregroundTarget;
+        }
+        else if (_currentTarget is not null
+            && CodexWindowLocator.TryRefreshKnownCodexTarget(_currentTarget, out var refreshedTarget))
+        {
+            target = refreshedTarget;
+        }
+        else if (CodexWindowLocator.TryGetAnyCodexTarget(
+            _watcher.Current.ProcessId,
+            out var backgroundTarget))
+        {
+            target = backgroundTarget;
+        }
+
+        if (target is null)
         {
             CollapseAndHide();
             UpdateManualMenuState();
@@ -1439,7 +1553,21 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
         _currentTarget = target;
         ApplyLayout(target);
+        if (_form.Visible)
+        {
+            _form.SyncHostZOrder(target.HostWindow.Handle);
+        }
         UpdateManualMenuState();
+        if (CurrentWindowHasExplicitBinding)
+        {
+            var binding = _windowOverlays.Resolve(target.HostWindow.Handle.ToInt64(), _watcher.Current.ProcessId)!;
+            var thread = _windowOverlays.ResolveThread(target.HostWindow.Handle.ToInt64(), _watcher.Current.ProcessId);
+            var name = thread is null ? "未命名会话" : BindingThreadName(thread);
+            _sessionMenuItem.Text = $"自动跟随：{name}";
+            _sessionMenuItem.ToolTipText = binding.ThreadId;
+            _pinSessionMenuItem.Enabled = false;
+            _trayIcon.Text = TrimTrayText($"Codex · {name}");
+        }
     }
 
     private void RequestBackgroundPoll()
@@ -1543,10 +1671,38 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
     /// </summary>
     private void PlaceStrip(CodexWindowTarget target, bool fastPath)
     {
+        if (string.IsNullOrWhiteSpace(_forcedThreadId)
+            || _windowOverlays.Resolve(target.HostWindow.Handle.ToInt64(), _watcher.Current.ProcessId) is not null)
+        {
+            _form.Hide();
+            StopOutsideClickPolling();
+            return;
+        }
+        if (_settings.PositionMode == OverlayPositionMode.TopBar)
+        {
+            var topLayout = _topBarTracker.Resolve(target.HostWindow,
+                _form.MeasureCapsuleWidthsDip(_form.CurrentLayout?.Dpi == target.HostWindow.Dpi
+                    ? null : target.HostWindow.Dpi),
+                _settings.OverlayScalePercent, out var variant);
+            if (topLayout is null) { _form.Hide(); return; }
+            _form.SetCapsuleVariant(variant);
+            _form.ApplyLayout(topLayout);
+            if (!_form.Visible) _form.Show();
+            _form.RefreshSurface();
+            _lastDesiredWindowBounds = topLayout.WindowBounds;
+            return;
+        }
         // Docked mode replaces the manual position model entirely: the placement comes from the live
         // UI Automation rectangle, never from a saved coordinate.
         var dock = ResolveDock(target);
         _lastDock = dock ?? ComposerDockSnapshot.Empty;
+        if (_settings.PositionMode == OverlayPositionMode.ComposerContextLeft
+            && (dock is null || !dock.HasReference || !ComposerDockTracker.IsCoherentUiaSnapshot(dock)))
+        {
+            _form.Hide();
+            StopOutsideClickPolling();
+            return;
+        }
         Size? dockedSize = null;
         if (dock is not null)
         {
@@ -1770,9 +1926,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
     /// <summary>
     /// The dock reference for this frame, or null when the strip is not in the docked mode.
     ///
-    /// <para>When UI Automation has nothing yet — and only then — the snapshot degrades to the
-    /// window-level rung, which is still bottom-right anchored with measured DIP offsets rather than
-    /// a fraction of the window.</para>
+    /// <para>Without a coherent live toolbar reference, docked mode hides until UIA recovers.</para>
     /// </summary>
     private ComposerDockSnapshot? ResolveDock(CodexWindowTarget target)
     {
@@ -1785,11 +1939,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         var snapshot = ObserveDockSnapshot(handle, target.HostWindow.WindowBounds);
         if (snapshot is null)
         {
-            return ComposerDockSnapshot.Empty with
-            {
-                Source = ComposerReferenceSource.Window,
-                WindowHandle = handle
-            };
+            return ComposerDockSnapshot.Empty with { WindowHandle = handle };
         }
 
         return ReAnchorToCurrentHost(snapshot, target.HostWindow.WindowBounds);
@@ -1816,6 +1966,9 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _observedDockRevision = revision;
             _dockSnapshot = _dockTracker.Latest;
             _dockSnapshotHost = hostBounds;
+            // Fast refreshes now measure the toolbar row and composer with the reference. Keeping
+            // the old walk-only sibling anchor would translate these fresh rectangles twice.
+            _siblingAnchorHost = hostBounds;
             _lastDockRevisionChangeUtc = nowUtc;
         }
 
@@ -1888,30 +2041,18 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         var dpi = target.HostWindow.Dpi;
         var scale = ManualAttachmentRules.SanitizeScale(_settings.OverlayScalePercent);
         var widths = _form.MeasureCapsuleWidthsDip();
-        var availableDip = AvailableStripWidthDip(target, dock);
-
-        var chosen = -1;
-        for (var index = 0; index < widths.Length; index++)
-        {
-            if (widths[index] <= availableDip)
-            {
-                chosen = index;
-                break;
-            }
-        }
+        var availablePixels = AvailableStripWidthPixels(target, dock);
+        var chosen = OverlayLayoutCalculator.SelectFittingCapsuleVariant(widths, availablePixels, dpi, scale);
 
         // The budget is assembled from several UI Automation rectangles, and Codex relayouts the whole
         // composer when its sidebar collapses or expands. During that frame a child's rectangle can
         // still be the pre-relayout one, which makes the cluster boundary look further left than it is
         // and the budget look bigger — measured at the 1100 px breakpoint, where it briefly reported
         // 243 DIP instead of the settled 127. Getting *shorter* on a stale frame is harmless; getting
-        // longer is what would print the full strip over the permission chip, so a level is only ever
-        // raised once the reference rectangle has stopped moving.
+        // longer is what would print the full strip over the permission chip, so shortening is immediate
+        // while widening waits until the reference rectangle has stopped moving.
         var referenceMoved = dock.ReferenceRect != _lastDockReferenceRect;
-        if (referenceMoved && chosen > _responsiveLevel)
-        {
-            chosen = _responsiveLevel;
-        }
+        chosen = OverlayLayoutCalculator.PreventTransientWidening(chosen, _responsiveLevel, widths.Length, referenceMoved);
 
         _lastDockReferenceRect = dock.ReferenceRect;
 
@@ -1922,8 +2063,8 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             : OverlayLayoutCalculator.GetCapsuleSizeForText(widths[chosen], dpi, scale);
     }
 
-    /// <summary>The width budget for the strip, in DIP: from the reference leftwards to the composer's own buttons.</summary>
-    private double AvailableStripWidthDip(CodexWindowTarget target, ComposerDockSnapshot dock)
+    /// <summary>The physical width budget from the reference to the composer's own buttons.</summary>
+    private int AvailableStripWidthPixels(CodexWindowTarget target, ComposerDockSnapshot dock)
     {
         var dpi = target.HostWindow.Dpi;
         var visibleHost = OverlayLayoutCalculator.ResolveVisibleHost(target.HostWindow);
@@ -1932,7 +2073,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         var gap = ManualAttachmentRules.DipToPixels(
             OverlaySettings.SanitizeContextGap(_settings.ContextGapDip),
             dpi);
-        return ManualAttachmentRules.PixelsToDip(referenceLeft - gap - leftLimit, dpi);
+        return Math.Max(0, referenceLeft - gap - leftLimit);
     }
 
     /// <summary>
@@ -2007,6 +2148,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
     private void BeginManualEditing()
     {
+        if (CurrentWindowHasExplicitBinding || _knownWindows.Count > 1) return;
         if (_manualAttachment.IsEditing || _currentTarget is null)
         {
             if (_currentTarget is null
@@ -2525,6 +2667,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
     private void ExitOverlay()
     {
+        if (!RestartRequested) ScheduledLaunchPolicy.Pause();
         // Exit means "stop for this session", never "uninstall". The HKCU Run value is left exactly as
         // it is, so the next logon starts the watcher again unless the user turned that off.
         _debug.Event("exit requested from the tray (startup registration left unchanged)");
@@ -2560,11 +2703,17 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _positionTimer.Dispose();
             _hostSampler.Dispose();
             _trayIcon.Visible = false;
+            var trayImage = _trayIcon.Icon;
             _trayIcon.Dispose();
+            trayImage?.Dispose();
             _hotkey.Dispose();
             _watcher.Dispose();
             _routeMonitor.Dispose();
+            _cloudMetrics.Dispose();
+            _accountQuota.Dispose();
             _monitor?.Dispose();
+            _windowOverlays.Dispose();
+            _foregroundCapture.Dispose();
             DisposeThemeAndForms();
         }
         base.Dispose(disposing);

@@ -109,12 +109,13 @@ internal readonly record struct OverlayRenderDecorationState(
 /// therefore rendered with GDI+ grayscale anti-aliasing — ClearType's sub-pixel filter assumes an
 /// opaque backdrop and would fringe against transparency.</para>
 /// </summary>
-internal sealed class TokenStripForm : Form
+internal sealed partial class TokenStripForm : Form
 {
     private const int WsExToolWindow = 0x00000080;
     private const int WsExTransparent = 0x00000020;
     private const int WsExLayered = 0x00080000;
     private const int WsExNoActivate = 0x08000000;
+    private const uint GwOwner = 4;
     private const int WmMouseActivate = 0x0021;
     private const int WmNcHitTest = 0x0084;
     private const int MaNoActivate = 3;
@@ -143,6 +144,23 @@ internal sealed class TokenStripForm : Form
     private int _presentationVersion;
 
     private int _blittedPresentationVersion = -1;
+    private int _surfaceUpdateDepth;
+    internal int SurfaceUploadCount {get;private set;}
+    internal IDisposable DeferSurfaceUpdates()
+    {
+        _surfaceUpdateDepth++;
+        return new SurfaceUpdateScope(this);
+    }
+    private sealed class SurfaceUpdateScope(TokenStripForm form):IDisposable
+    {
+        private TokenStripForm? _form=form;
+        public void Dispose()
+        {
+            var target=Interlocked.Exchange(ref _form,null);
+            if(target is not null && --target._surfaceUpdateDepth==0
+                && target._blittedPresentationVersion!=target._presentationVersion)target.UpdateLayeredSurface();
+        }
+    }
     private double[]? _measuredWidths;
     private uint _measuredWidthsDpi;
     private int _measuredWidthsVersion = -1;
@@ -160,7 +178,7 @@ internal sealed class TokenStripForm : Form
     {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
-        TopMost = true;
+        TopMost = false;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         ForeColor = _palette.Value;
@@ -292,7 +310,9 @@ internal sealed class TokenStripForm : Form
         using var iconFont = CreateStripFont((float)metrics.CapsuleIconFontPoints);
         for (var index = 0; index < variants.Count; index++)
         {
-            var deviceWidth = MeasureStripLine(graphics, variants[index], font, iconFont);
+            var deviceWidth = _presentation.MetricVariants is { } metricVariants
+                ? MeasureMetricLine(graphics, metricVariants[index], font, dpi / 96f)
+                : MeasureStripLine(graphics, variants[index], font, iconFont);
             widths[index] = deviceWidth * 96d / dpi;
         }
 
@@ -324,6 +344,10 @@ internal sealed class TokenStripForm : Form
     internal bool IsEditGestureActive => _editGesture is not null;
     internal bool IsLayered =>
         IsHandleCreated && (GetWindowLongPtr(Handle, GwlExStyle).ToInt64() & WsExLayered) != 0;
+
+    /// <summary>The strip deliberately has no Codex owner. Cross-process ownership made Windows
+    /// reactivate Codex when the user clicked the tray and prevented normal typing.</summary>
+    internal IntPtr NativeOwnerHandle => IsHandleCreated ? GetWindow(Handle, GwOwner) : IntPtr.Zero;
 
     /// <summary>True while locked: <c>WS_EX_TRANSPARENT</c> plus <c>WS_EX_NOACTIVATE</c>, i.e. the whole
     /// window — glyph pixels included — is transparent to the mouse and never takes focus.</summary>
@@ -542,6 +566,35 @@ internal sealed class TokenStripForm : Form
             // WM_WINDOWPOSCHANGING round trip, and NOREDRAW means no WM_PAINT is generated for a move
             // that changed no pixel.
             SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpNoOwnerZOrder | SwpNoSendChanging | SwpNoRedraw);
+    }
+
+    /// <summary>
+    /// Uses the topmost band only while the exact host is foreground. Both promotion and demotion
+    /// preserve activation, and no native owner relationship with the host is created.
+    /// </summary>
+    internal bool SyncHostZOrder(IntPtr hostHandle, bool? visibleCodexGroup = null)
+    {
+        if (!IsHandleCreated || IsDisposed || !Visible)
+        {
+            return false;
+        }
+
+        var shouldBeTopmost = visibleCodexGroup ?? (GetForegroundWindow() == hostHandle);
+        var isTopmost = (GetWindowLongPtr(Handle, GwlExStyle).ToInt64() & 0x00000008) != 0;
+        if (shouldBeTopmost == isTopmost)
+        {
+            return true;
+        }
+
+        SetWindowPosCallCount++;
+        return SetWindowPos(
+            Handle,
+            new IntPtr(shouldBeTopmost ? -1 : -2), // HWND_TOPMOST / HWND_NOTOPMOST.
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder | SwpNoSendChanging | SwpNoRedraw);
     }
 
     /// <summary>How many real <c>SetWindowPos</c> calls the process has made for the strip.</summary>
@@ -953,7 +1006,7 @@ internal sealed class TokenStripForm : Form
     /// </summary>
     private void UpdateLayeredSurface()
     {
-        if (!IsHandleCreated || IsDisposed)
+        if (_surfaceUpdateDepth>0 || !IsHandleCreated || IsDisposed)
         {
             return;
         }
@@ -970,6 +1023,7 @@ internal sealed class TokenStripForm : Form
 
         using var bitmap = RenderSurfaceBitmap(size, dpi);
         BlitLayeredSurface(bitmap, size);
+        SurfaceUploadCount++;
         _blittedPresentationVersion = _presentationVersion;
     }
 
@@ -1148,7 +1202,15 @@ internal sealed class TokenStripForm : Form
             return;
         }
 
-        // The collapsed strip is one pre-composed line:
+        if (_presentation.MetricVariants is { } metricVariants)
+        {
+            var variant = Math.Clamp(_capsuleVariantIndex, 0, metricVariants.Count - 1);
+            DrawMetricLine(graphics, metricVariants[variant], stripFont, bounds, shadow, metrics);
+            DrawEditHandle(graphics, editPen, metrics, decorations);
+            return;
+        }
+
+        // The legacy collapsed strip is one pre-composed line:
         //     ⚡ 243 tok/s · 5.7M tok · Cache 98%
         // All three primary metrics are visible without any click. It is drawn as a single string at
         // the composer's own type size (Segoe UI Regular, 13 DIP) so it reads as a native toolbar
@@ -1666,6 +1728,7 @@ internal sealed class TokenStripForm : Form
     // SetWindowPos flags used by the position fast path. The combination is deliberate: see
     // MoveWindowTo. Not one of them changes Z-order, activation, focus or ownership.
     private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpNoOwnerZOrder = 0x0200;
@@ -1741,4 +1804,11 @@ internal sealed class TokenStripForm : Form
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr windowHandle, int index);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr windowHandle, uint command);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
 }

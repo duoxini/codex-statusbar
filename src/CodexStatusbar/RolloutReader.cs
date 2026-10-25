@@ -82,6 +82,7 @@ internal sealed class RolloutReader
 
         var length = SafeLength(stream);
         _headIdentity = ReadHeadIdentity(stream);
+        State.ReaderSessionIdentity = _headIdentity;
 
         if (length <= 0)
         {
@@ -215,6 +216,7 @@ internal sealed class RolloutReader
 
     private void ResetState()
     {
+        State.ResponseSpeeds.Reset();
         State.InputTokens = 0;
         State.CachedInputTokens = 0;
         State.OutputTokens = 0;
@@ -225,6 +227,8 @@ internal sealed class RolloutReader
         State.HasCumulativeUsage = false;
         State.HasRolloutUsage = false;
         State.CurrentTurnId = null;
+        State.CurrentTurnStartedUtc = null;
+        State.Model = null;
         State.Warnings.Clear();
         State.LineCount = 0;
         _pending = [];

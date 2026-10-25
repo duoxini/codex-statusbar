@@ -26,8 +26,14 @@ internal enum DisplayField
     Thread = 1 << 8,
     CacheHitRate = 1 << 9,
 
-    /// <summary>Model output speed. One of the three primary metrics of the collapsed strip.</summary>
-    Tps = 1 << 10
+    /// <summary>Model output speed. One of the primary metrics of the collapsed strip.</summary>
+    Tps = 1 << 10,
+
+    /// <summary>Remaining percentage in the account's rolling five-hour Codex window.</summary>
+    FiveHourQuota = 1 << 11,
+
+    /// <summary>Remaining percentage in the account's rolling weekly Codex window.</summary>
+    WeeklyQuota = 1 << 12
 }
 
 internal enum CollapsedSlot { Primary, Secondary }
@@ -35,10 +41,13 @@ internal enum CollapsedSlot { Primary, Secondary }
 /// <summary>How the strip's position is derived.</summary>
 internal enum OverlayPositionMode
 {
+    /// <summary>Free space after the chat tabs, independent of composer and side panels.</summary>
+    TopBar = 3,
+
     /// <summary>
     /// Docked inside the Codex composer toolbar, immediately left of the official Context-usage
     /// indicator. The reference comes from UI Automation, so the strip follows the control rather
-    /// than a remembered coordinate. This is the default.
+    /// than a remembered coordinate. Available through the tray toggle.
     /// </summary>
     ComposerContextLeft = 2,
 
@@ -66,20 +75,23 @@ internal static class DisplayFieldRules
         DisplayField.Total | DisplayField.Input | DisplayField.Output |
         DisplayField.CacheHit | DisplayField.CacheMiss | DisplayField.Context |
         DisplayField.ContextPercent | DisplayField.Reasoning | DisplayField.Thread |
-        DisplayField.CacheHitRate | DisplayField.Tps;
+        DisplayField.CacheHitRate | DisplayField.Tps |
+        DisplayField.FiveHourQuota | DisplayField.WeeklyQuota;
 
     /// <summary>
-    /// The three primary metrics, in the order the collapsed strip shows them:
-    /// <c>⚡ 243 tok/s   ·   5.7M tok   ·   Cache 98%</c>
+    /// The primary metrics shown by the collapsed strip. Account quotas stay present in the narrow
+    /// variants because they are the only values that cannot be recovered from the token counters.
     /// </summary>
     public static readonly DisplayField PrimaryStripMask =
-        DisplayField.Tps | DisplayField.Total | DisplayField.CacheHitRate;
+        DisplayField.Tps | DisplayField.Total | DisplayField.CacheHitRate |
+        DisplayField.FiveHourQuota | DisplayField.WeeklyQuota;
 
     public static readonly IReadOnlyList<DisplayField> Ordered = new[]
     {
         DisplayField.Total, DisplayField.Input, DisplayField.Output,
         DisplayField.CacheHit, DisplayField.CacheHitRate, DisplayField.CacheMiss, DisplayField.Context,
-        DisplayField.ContextPercent, DisplayField.Reasoning, DisplayField.Thread, DisplayField.Tps
+        DisplayField.ContextPercent, DisplayField.Reasoning, DisplayField.Thread, DisplayField.Tps,
+        DisplayField.FiveHourQuota, DisplayField.WeeklyQuota
     };
 
     public static bool IsSingleSupported(DisplayField field)
@@ -127,7 +139,9 @@ internal sealed class OverlaySettings
         | DisplayField.CacheHitRate
         | DisplayField.CacheMiss
         | DisplayField.Context
-        | DisplayField.ContextPercent;
+        | DisplayField.ContextPercent
+        | DisplayField.FiveHourQuota
+        | DisplayField.WeeklyQuota;
 
     private sealed class PersistedSettings
     {
@@ -168,7 +182,7 @@ internal sealed class OverlaySettings
         public double? OffsetYDip { get; set; }
     }
 
-    public const int CurrentSettingsVersion = 4;
+    public const int CurrentSettingsVersion = 5;
 
     /// <summary>
     /// The gap between the strip's right edge and the Context indicator's left edge, in DIP. The
@@ -191,7 +205,7 @@ internal sealed class OverlaySettings
     /// <summary>Draw only the text; no capsule fill, no border. On by default.</summary>
     public bool TransparentBackground { get; set; } = true;
 
-    public OverlayPositionMode PositionMode { get; set; } = OverlayPositionMode.ComposerContextLeft;
+    public OverlayPositionMode PositionMode { get; set; } = OverlayPositionMode.TopBar;
 
     public OverlayThemePreference ThemePreference { get; set; } = OverlayThemePreference.Auto;
 
@@ -236,7 +250,7 @@ internal sealed class OverlaySettings
             MainAttachment = ManualAttachmentRules.DefaultMainAttachment,
             OverlayScalePercent = ManualAttachmentRules.DefaultScalePercent,
             TransparentBackground = true,
-            PositionMode = OverlayPositionMode.ComposerContextLeft,
+            PositionMode = OverlayPositionMode.TopBar,
             ThemePreference = OverlayThemePreference.Auto,
             ContextGapDip = DefaultContextGapDip,
             TextShadow = false,
@@ -337,6 +351,10 @@ internal sealed class OverlaySettings
             settings.PositionMode = version < 3 && parsedMode == OverlayPositionMode.FollowCodex
                 ? OverlayPositionMode.ComposerContextLeft
                 : parsedMode;
+            // Move the previous composer default to the persistent header once. An explicit
+            // composer choice saved by this version survives every subsequent launch.
+            if (version < 5 && settings.PositionMode == OverlayPositionMode.ComposerContextLeft)
+                settings.PositionMode = OverlayPositionMode.TopBar;
 
             // Anything older than the current version gets rewritten once so the file on disk always
             // shows the current schema (including the new default anchor, which must not be
@@ -403,6 +421,7 @@ internal sealed class OverlaySettings
 
     public static string PositionModeName(OverlayPositionMode mode) => mode switch
     {
+        OverlayPositionMode.TopBar => "TopBar",
         OverlayPositionMode.ComposerContextLeft => "ComposerContextLeft",
         OverlayPositionMode.FixedScreen => "FixedScreen",
         _ => "FollowCodex"
@@ -424,7 +443,7 @@ internal sealed class OverlaySettings
         Enum.TryParse<OverlayPositionMode>(value, ignoreCase: true, out var mode)
             && Enum.IsDefined(mode)
                 ? mode
-                : OverlayPositionMode.ComposerContextLeft;
+                : OverlayPositionMode.TopBar;
 
     private static OverlayThemePreference ParseThemePreference(string? value) =>
         Enum.TryParse<OverlayThemePreference>(value, ignoreCase: true, out var preference)

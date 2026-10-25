@@ -115,7 +115,8 @@ internal static class MetricFormat
 /// Definitions behind <see cref="TpsTracker"/>.
 ///
 /// A <b>model-output item</b> is an <c>item_completed</c> record whose <c>item.type</c> is
-/// <c>Reasoning</c> or <c>AgentMessage</c>: those are the only items the model itself emits.
+/// <c>Reasoning</c> or <c>AgentMessage</c>. Tool-call arguments are also model output, but their
+/// generation windows are missing from the rollout. A turn containing such calls is unavailable.
 /// <c>CommandExecution</c>, <c>FileChange</c>, <c>McpToolCall</c>, <c>WebSearch</c>,
 /// <c>UserMessage</c> and <c>ImageView</c> are tool / IO / user time and must NEVER enter the TPS
 /// denominator — mixing them in is what makes naive implementations report single-digit tok/s.
@@ -182,10 +183,10 @@ internal sealed class TpsTracker
     private long? _firstItemStartMs;
     private long? _lastItemEndMs;
     private bool _turnItemsComplete;
+    public string? TimingUnavailableReason { get; private set; }
 
-    // Numerator. Three official carriers are tracked independently. The two exact ones
-    // (turn_token_usage and the thread-cumulative delta) are combined with max; the per-response
-    // sum is only used when neither exact carrier is available, so repeat events can never inflate it.
+    // Numerator. A distinct turn-scoped total wins over a conflicting thread cumulative total.
+    // Otherwise, per-response output and the thread-cumulative delta are combined with max.
     private long _turnOutputFromTurnUsage;
     private long _turnOutputFromThreadDelta;
     private long _turnOutputFromResponses;
@@ -251,6 +252,7 @@ internal sealed class TpsTracker
     {
         get
         {
+            if (TimingUnavailableReason is not null) return "unavailable-timing";
             if (Streaming)
             {
                 return SmoothedTps is null ? "waiting" : "generating";
@@ -286,17 +288,22 @@ internal sealed class TpsTracker
     /// <summary>
     /// Official per-turn output tokens; 0 while the numerator is still unknown.
     ///
-    /// The two exact, independent carriers — the sum of per-response <c>usage.output_tokens</c> and
-    /// the thread-cumulative delta — are combined with max, which guards against a lagging baseline.
-    /// <c>turn_token_usage</c> is only a last-resort fallback: some Codex builds write the
-    /// <i>thread</i> total there rather than the turn total, so it must never win a max().
+    /// A distinct <c>turn_token_usage</c> value is the most specific official carrier and takes
+    /// precedence over the thread-cumulative delta. Some Codex builds copy the thread total into
+    /// that field, so the parser only records it when it differs from <c>thread_token_usage</c>.
+    /// Otherwise the exact per-response sum and thread-cumulative delta are combined with max.
     /// </summary>
     public long TurnOutputTokens
     {
         get
         {
+            if (_turnOutputFromTurnUsage > 0)
+            {
+                return _turnOutputFromTurnUsage;
+            }
+
             var exact = Math.Max(_turnOutputFromResponses, _turnOutputFromThreadDelta);
-            return exact > 0 ? exact : _turnOutputFromTurnUsage;
+            return exact;
         }
     }
 
@@ -313,6 +320,7 @@ internal sealed class TpsTracker
 
         _turnId = turnId;
         _turnItemsComplete = itemsComplete;
+        TimingUnavailableReason = null;
         ClearIntervals();
         _firstItemStartMs = null;
         _lastItemEndMs = null;
@@ -335,6 +343,15 @@ internal sealed class TpsTracker
     }
 
     public void MarkStreaming(bool streaming) => Streaming = streaming;
+
+    // Usage includes tool-call arguments. Reasoning/AgentMessage intervals omit their generation;
+    // tool execution time cannot replace it. Refuse this turn's ratio until a fresh turn starts.
+    public void MarkTimingUnavailable(string reason)
+    {
+        TimingUnavailableReason ??= reason;
+        _ema = null;
+        SmoothedTps = LastTurnTps = RawLastSample = null;
+    }
 
     /// <summary>
     /// Records that tool / IO work (CommandExecution, FileChange, McpToolCall, WebSearch) completed
@@ -495,7 +512,7 @@ internal sealed class TpsTracker
     public void RefreshMeasurement()
     {
         var elapsed = MergedModelElapsedMs;
-        if (!_turnItemsComplete || elapsed <= 0)
+        if (TimingUnavailableReason is not null || !_turnItemsComplete || elapsed <= 0)
         {
             return;
         }
@@ -517,12 +534,13 @@ internal sealed class TpsTracker
             return;
         }
 
+        var correctedNumerator = output < _lastFoldOutputTokens;
         _lastFoldGenerationMs = elapsed;
         _lastFoldOutputTokens = output;
         _activityAfterMeasurement = false;
         RawLastSample = sample;
         SampleCount++;
-        _ema = _ema is null
+        _ema = _ema is null || correctedNumerator
             ? sample
             : (TpsRules.SmoothingAlpha * sample) + ((1 - TpsRules.SmoothingAlpha) * _ema.Value);
         SmoothedTps = MetricFormat.IsUsableTps(_ema) ? _ema : null;
@@ -543,6 +561,12 @@ internal sealed class TpsTracker
         }
 
         Streaming = false;
+        // A completed turn has a final numerator and denominator. Do not retain smoothing over
+        // earlier partial or corrected carrier readings as if it were the final turn average.
+        var final = TimingUnavailableReason is null && _turnItemsComplete && MergedModelElapsedMs > 0
+            ? 1000d * TurnOutputTokens / MergedModelElapsedMs
+            : double.NaN;
+        SmoothedTps = MetricFormat.IsUsableTps(final) && final <= TpsRules.ImplausibleTps ? final : null;
         LastTurnTps = SmoothedTps;
     }
 
@@ -562,6 +586,7 @@ internal sealed class TpsTracker
     {
         _turnId = null;
         _turnItemsComplete = false;
+        TimingUnavailableReason = null;
         ClearIntervals();
         _firstItemStartMs = null;
         _lastItemEndMs = null;
@@ -612,6 +637,13 @@ internal sealed class TpsTracker
 /// </summary>
 internal sealed class RolloutStreamState
 {
+    internal sealed record RateLimitSnapshot(double UsedPercent, int WindowMinutes, long ResetsAt)
+    {
+        public double RemainingPercent => Math.Clamp(100d - UsedPercent, 0d, 100d);
+
+        public bool IsCurrentAt(long unixSeconds) => ResetsAt > unixSeconds;
+    }
+
     private static readonly HashSet<string> KnownRecordTypes = new(StringComparer.Ordinal)
     {
         "session_meta", "turn_context", "response_item", "event_msg",
@@ -631,6 +663,12 @@ internal sealed class RolloutStreamState
     };
 
     public TpsTracker Tps { get; } = new();
+    public ResponseSpeedTracker ResponseSpeeds { get; } = new();
+    public string? ReaderSessionIdentity { get; set; }
+    public double? DisplayTps => ResponseSpeeds.SawModernUsage ? ResponseSpeeds.Sample?.Tps : Tps.DisplayTps;
+    public bool DisplayTpsHeld => ResponseSpeeds.SawModernUsage ? ResponseSpeeds.Held : Tps.IsHeld;
+    public string DisplaySpeedState => !ResponseSpeeds.SawModernUsage ? Tps.StateDescription
+        : Streaming ? "generating" : ResponseSpeeds.Sample is not null ? "completed" : "waiting";
 
     public string? SessionMetaId { get; set; }
 
@@ -650,12 +688,18 @@ internal sealed class RolloutStreamState
 
     public long ContextWindowTokens { get; set; }
 
+    public RateLimitSnapshot? FiveHourRateLimit { get; private set; }
+
+    public RateLimitSnapshot? WeeklyRateLimit { get; private set; }
+
     public bool HasCumulativeUsage { get; set; }
 
     /// <summary>True when at least one cumulative reading came from the rollout itself.</summary>
     public bool HasRolloutUsage { get; set; }
 
     public string? CurrentTurnId { get; set; }
+    public string? Model { get; set; }
+    public DateTime? CurrentTurnStartedUtc { get; set; }
 
     public bool Streaming => Tps.Streaming;
 
@@ -721,7 +765,17 @@ internal sealed class RolloutStreamState
                     ObserveEventMessage(root);
                     break;
                 case "turn_context":
+                    if (root.TryGetProperty("payload", out var context) && context.ValueKind == JsonValueKind.Object)
+                        Model = GetString(context, "model") ?? Model;
+                    break;
                 case "response_item":
+                    // Call records precede official response usage. Reject the numerator before it
+                    // can inflate an earlier valid sample, even while the tool is still running.
+                    if (root.TryGetProperty("payload", out var response) && response.ValueKind == JsonValueKind.Object
+                        && GetString(response, "type") is { } responseType
+                        && responseType.EndsWith("_call", StringComparison.OrdinalIgnoreCase))
+                        Tps.MarkTimingUnavailable("tool-call generation has no measured window");
+                    break;
                 case "world_state":
                 case "compacted":
                     break;
@@ -729,6 +783,7 @@ internal sealed class RolloutStreamState
                     Warnings.Add("record:" + recordType);
                     break;
             }
+            ResponseSpeeds.Observe(root, ReaderSessionIdentity ?? SessionMetaId, Model);
         }
     }
 
@@ -760,6 +815,8 @@ internal sealed class RolloutStreamState
             return;
         }
 
+        ObserveRateLimits(payload);
+
         if (!KnownEventTypes.Contains(eventType))
         {
             Warnings.Add("event:" + eventType);
@@ -770,6 +827,9 @@ internal sealed class RolloutStreamState
         {
             case "task_started":
                 ObserveTaskStarted(payload);
+                CurrentTurnStartedUtc = DateTimeOffset.TryParse(GetString(root, "timestamp"),
+                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var started)
+                    ? started.UtcDateTime : null;
                 break;
             case "task_complete":
                 ObserveTaskComplete(payload);
@@ -853,6 +913,8 @@ internal sealed class RolloutStreamState
             return;
         }
 
+        ObserveRateLimits(payload);
+
         var turnId = GetString(payload, "turn_id");
         if (!string.IsNullOrWhiteSpace(turnId))
         {
@@ -923,8 +985,10 @@ internal sealed class RolloutStreamState
 
         if (!TpsRules.IsModelOutputItem(itemType))
         {
-            // Tool / user / IO time: it must never reach the TPS denominator. It does, however, mean
-            // the displayed number was measured before this activity started, so mark it "held".
+            // Older rollouts may omit call records. Tool completion is a conservative fallback.
+            // User input and descendant lifecycle notifications do not imply own model output.
+            if (itemType is not "UserMessage" and not "SubAgentActivity")
+                Tps.MarkTimingUnavailable("tool-call generation has no measured window");
             Tps.NoteActivityAfterMeasurement();
             return;
         }
@@ -975,6 +1039,49 @@ internal sealed class RolloutStreamState
         HasCumulativeUsage = true;
         HasRolloutUsage = true;
         Tps.ObserveThreadCumulativeOutput(output, hasCumulative: true);
+    }
+
+    /// <summary>Applies a complete current snapshot of this account's Codex rate limits.</summary>
+    private void ObserveRateLimits(JsonElement payload)
+    {
+        if (!payload.TryGetProperty("rate_limits", out var limits) || limits.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (limits.ValueKind != JsonValueKind.Object
+            || !string.Equals(GetString(limits, "limit_id"), "codex", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // Each non-null codex record is a snapshot, including an explicit null for one window.
+        FiveHourRateLimit = null;
+        WeeklyRateLimit = null;
+        FiveHourRateLimit = ParseRateLimitWindow(limits, "primary", 300)
+            ?? ParseRateLimitWindow(limits, "secondary", 300);
+        WeeklyRateLimit = ParseRateLimitWindow(limits, "primary", 10080)
+            ?? ParseRateLimitWindow(limits, "secondary", 10080);
+    }
+
+    private static RateLimitSnapshot? ParseRateLimitWindow(JsonElement limits, string name, int expectedWindow)
+    {
+        if (!limits.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Object
+            || !value.TryGetProperty("used_percent", out var usedElement)
+            || usedElement.ValueKind != JsonValueKind.Number || !usedElement.TryGetDouble(out var used)
+            || !double.IsFinite(used) || used < 0d || used > 100d
+            || !value.TryGetProperty("window_minutes", out var windowElement)
+            || windowElement.ValueKind != JsonValueKind.Number || !windowElement.TryGetInt32(out var window)
+            || window <= 0
+            || !value.TryGetProperty("resets_at", out var resetElement)
+            || resetElement.ValueKind != JsonValueKind.Number || !resetElement.TryGetInt64(out var reset)
+            || reset <= 0 || reset > 253_402_300_799L
+            || window != expectedWindow)
+        {
+            return null;
+        }
+
+        return new RateLimitSnapshot(used, window, reset);
     }
 
     /// <summary>Applies a baseline recovered from state_5.sqlite when the rollout tail had nothing.</summary>

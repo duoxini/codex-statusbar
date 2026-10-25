@@ -1,7 +1,7 @@
 @echo off
 setlocal
 rem ---------------------------------------------------------------
-rem  CodexStatusbar 1.0.0-rc1 - launcher
+rem  CodexStatusbar 1.0.1 - launcher
 rem
 rem    start-monitor.bat            start the overlay (normal use)
 rem    start-monitor.bat --debug    start it and write the debug log
@@ -12,7 +12,8 @@ rem  companion process and nothing else.
 rem ---------------------------------------------------------------
 
 set "HERE=%~dp0"
-set "EXE=%HERE%CodexStatusbar.exe"
+set "EXE=%LOCALAPPDATA%\Programs\CodexStatusbar\CodexStatusbar.exe"
+if not exist "%EXE%" set "EXE=%HERE%CodexStatusbar.exe"
 
 if not exist "%EXE%" (
     echo.
@@ -24,6 +25,7 @@ if not exist "%EXE%" (
 )
 
 rem  Arguments are passed through unchanged, e.g.
+rem  An existing instance re-detects Codex and restores visibility.
 rem      start-monitor.bat --debug
 rem      start-monitor.bat --no-overlay
 start "" "%EXE%" %*

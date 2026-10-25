@@ -435,7 +435,7 @@ internal sealed class DebugDiagnostics
                 0 => "0 (full strip)",
                 1 => "1 (short units)",
                 2 => "2 (short units, no icon)",
-                3 => "3 (totals only)",
+                3 => "3 (quota only)",
                 _ => "hidden"
             });
         if (report.VariantWidthsDip.Count > 0)
@@ -527,6 +527,15 @@ internal sealed class DebugDiagnostics
         Append(builder, "Turn:", string.IsNullOrWhiteSpace(snapshot.TurnId) ? "--" : snapshot.TurnId!);
         Append(builder, "Streaming:", snapshot.Streaming ? "true" : "false");
         Append(builder, "TPS state:", snapshot.TpsState);
+        if(snapshot.SpeedSample is { } speed)
+        {
+            Append(builder,"Speed scope:","latest response output throughput; approximate, not decoder TPS");
+            Append(builder,"Speed timing basis:",speed.TimingBasis);
+            Append(builder,"Speed response:",speed.ResponseId);
+            Append(builder,"Speed sample UTC:",speed.MeasuredUtc.ToString("o",CultureInfo.InvariantCulture));
+            Append(builder,"Speed sample output:",speed.OutputTokens.ToString(CultureInfo.InvariantCulture));
+            Append(builder,"Speed sample ms:",speed.ElapsedMs.ToString(CultureInfo.InvariantCulture));
+        }
         Append(builder, "Input:", snapshot.InputTokens.ToString(CultureInfo.InvariantCulture));
         Append(builder, "Cached:", snapshot.CachedInputTokens.ToString(CultureInfo.InvariantCulture));
         Append(builder, "Output:", snapshot.OutputTokens.ToString(CultureInfo.InvariantCulture));
@@ -535,6 +544,8 @@ internal sealed class DebugDiagnostics
             "Total:",
             (snapshot.InputTokens + snapshot.OutputTokens).ToString(CultureInfo.InvariantCulture));
         Append(builder, "Cache hit:", MetricFormat.FormatCachePercent(snapshot.InputTokens, snapshot.CachedInputTokens));
+        Append(builder, "5h quota:", FormatRateLimit(snapshot.FiveHourRateLimit));
+        Append(builder, "Weekly quota:", FormatRateLimit(snapshot.WeeklyRateLimit));
         Append(
             builder,
             "Merged model elapsed ms:",
@@ -589,6 +600,8 @@ internal sealed class DebugDiagnostics
         yield return ("Output:", "0");
         yield return ("Total:", "0");
         yield return ("Cache hit:", "--");
+        yield return ("5h quota:", "--");
+        yield return ("Weekly quota:", "--");
         yield return ("Merged model elapsed ms:", "0");
         yield return ("Turn output tokens:", "0");
         yield return ("Model intervals:", "none");
@@ -603,6 +616,21 @@ internal sealed class DebugDiagnostics
         yield return ("Rollout offset:", "0");
         yield return ("Baseline source:", "none");
         yield return ("Warnings:", "none");
+    }
+
+    private static string FormatRateLimit(RolloutStreamState.RateLimitSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return "--";
+        }
+
+        var reset = DateTimeOffset.FromUnixTimeSeconds(snapshot.ResetsAt)
+            .ToLocalTime()
+            .ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{snapshot.RemainingPercent:0.#}% remaining ({snapshot.UsedPercent:0.#}% used), resets {reset}");
     }
 
     private static void Append(StringBuilder builder, string label, string value) =>

@@ -160,6 +160,16 @@ internal sealed class LifecycleController
 
         if (codex.IsRunning)
         {
+            if (SubsystemsRunning && Codex.ProcessId != codex.ProcessId)
+            {
+                DetachRequested?.Invoke();
+                SubsystemsRunning = false;
+                ActiveSinceUtc = null;
+                IpcConnected = SessionReady = UiaReady = OverlayVisible = false;
+                EnterAttaching(codex, nowUtc, "Codex process replaced");
+                // The readiness arguments came from the outgoing process. Wait for fresh samples.
+                return;
+            }
             if (State is CodexLifecycleState.WaitingForCodex or CodexLifecycleState.Detaching)
             {
                 EnterAttaching(codex, nowUtc, reason: State == CodexLifecycleState.Detaching
@@ -230,6 +240,7 @@ internal sealed class LifecycleController
     private void LogTransition(string state, string detail)
     {
         _debug.Event($"{state}: {detail}");
+        if (RuntimeDiagnostics.Started) RuntimeDiagnostics.Event($"{state}: {detail}");
         _lastLoggedTransition = state;
     }
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 
 namespace CodexStatusbar;
 
@@ -62,8 +63,28 @@ internal static class SelfTest
         Section("deduplication: the same usage must never be counted twice");
         RunDeduplication(stdout);
 
+        Section("rate limits: snapshot mapping and validation");
+        RunRateLimitParsing();
+
         Section("TPS denominator: union of model windows, tool time excluded");
         RunIntervalUnion(stdout);
+        foreach (var check in TpsRegressionTests.EvaluateCarrierScopeCases())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        var correctedTps = new TpsTracker();
+        correctedTps.BeginTurn("corrected", true, 0, true);
+        correctedTps.ObserveModelOutputItem(1_000, 2_000);
+        correctedTps.ObserveThreadCumulativeOutput(100, true);
+        correctedTps.RefreshMeasurement();
+        correctedTps.ObserveThreadCumulativeOutput(42, true);
+        correctedTps.RefreshMeasurement();
+        Check("a downward carrier correction discards polluted smoothing", correctedTps.SmoothedTps, 42d, 0.001d);
+        correctedTps.ObserveModelOutputItem(2_000, 3_000);
+        correctedTps.ObserveThreadCumulativeOutput(600, true);
+        correctedTps.RefreshMeasurement();
+        correctedTps.CompleteTurn(null, null);
+        Check("a completed turn displays its exact final ratio", correctedTps.LastTurnTps, 300d, 0.001d);
 
         Section("metric strictness and formatting");
         RunMetricRules(stdout);
@@ -83,6 +104,41 @@ internal static class SelfTest
         Section("lifecycle: Codex identity, start with Windows, attach ladder");
         RunLifecycle(stdout);
 
+        Section("IPC active route: local conversation outranks durable routes");
+        RunIpcActiveRoute();
+        foreach (var check in AutoWindowSessionResolverTests.Evaluate())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        foreach (var check in WindowSessionBindingsTests.Evaluate())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        foreach (var check in MultiWindowIntegrationTests.Evaluate())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        foreach (var check in StateDatabaseNamingTests.Evaluate())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        foreach (var check in CloudMetricsStateTests.Evaluate())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        foreach (var check in CloudProseTpsTests.Evaluate(Locate(fixturesDirectory, "fixture-cloud-prose-live.json")))
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        foreach (var check in CloudSessionCatalogTests.Evaluate())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+        foreach (var check in AccountQuotaStateTests.Evaluate())
+        {
+            Check(check.Name, check.Passed, true, check.Detail);
+        }
+
         Section("position fast path: pure move, coalescing, burst tail, DPI/monitor");
         RunPositionFastPath(stdout);
 
@@ -100,8 +156,15 @@ internal static class SelfTest
     {
         _ = stdout;
         Check("new install starts transparent", OverlaySettings.CreateDefault().TransparentBackground, true);
-        Check("new install docks to the composer Context control",
-            OverlaySettings.CreateDefault().PositionMode == OverlayPositionMode.ComposerContextLeft, true);
+        Check("new install uses the persistent top bar",
+            OverlaySettings.CreateDefault().PositionMode == OverlayPositionMode.TopBar, true);
+        RunTopBarDock();
+        foreach (var check in AgentSpeedsTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in AgentHoverTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in ResponseSpeedsTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in TopBarHeaderTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in DesktopSurfaceClassifierTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in HeaderRecoveryTests.Evaluate()) Check(check.Name, check.Passed, true);
         Check("new install uses a 10 DIP context gap",
             OverlaySettings.CreateDefault().ContextGapDip,
             OverlaySettings.DefaultContextGapDip,
@@ -180,9 +243,20 @@ internal static class SelfTest
             CodexThemeSource.Parse(["appearanceTheme = \"solarized\""]), CodexThemeKind.Unknown);
         Check("Codex theme: a trailing comment is tolerated",
             CodexThemeSource.Parse(["appearanceTheme = \"light\"  # or dark"]), CodexThemeKind.Light);
-        Check("Codex theme: the real config file on this machine parses",
-            CodexThemeSource.Read(CodexThemeSource.DefaultConfigPath) != CodexThemeKind.Unknown,
-            true);
+        var themeFixture = Path.Combine(Path.GetTempPath(), "codex-statusbar-theme-" + Guid.NewGuid().ToString("N") + ".toml");
+        try
+        {
+            File.WriteAllLines(themeFixture, ["[desktop]", "appearanceTheme = \"light\""]);
+            Check("Codex theme: the file reader parses a controlled fixture",
+                CodexThemeSource.Read(themeFixture), CodexThemeKind.Light);
+        }
+        finally
+        {
+            if (File.Exists(themeFixture))
+            {
+                File.Delete(themeFixture);
+            }
+        }
     }
 
     /// <summary>Folds the whole position suite into the default gate instead of duplicating it.</summary>
@@ -254,11 +328,76 @@ internal static class SelfTest
             WindowHandle = 1
         };
 
+        Check("the unfocused ProseMirror editor is recognized", ComposerDockTracker.IsComposerEditorClass("ProseMirror"), true);
+        Check("the focused ProseMirror editor keeps the dock reference", ComposerDockTracker.IsComposerEditorClass("ProseMirror ProseMirror-focused"), true);
+        Check("a lookalike class is not mistaken for the editor", ComposerDockTracker.IsComposerEditorClass("ProseMirrorFake"), false);
+        Check("a UIA snapshot from one composer generation is coherent", ComposerDockTracker.IsCoherentUiaSnapshot(context), true);
+        var staleParent = new IntRect(1170, 1242, 524, 98);
+        var liveEditor = new IntRect(1182, 1286, 713, 32);
+        var liveToolbar = new IntRect(1688, 1336, 147, 28);
+        var repairedParent = ComposerDockTracker.ResolveLiveComposerBounds(staleParent, liveEditor, liveToolbar);
+        Check("live editor and toolbar repair stale parent position and width",
+            repairedParent, new IntRect(1182, 1286, 713, 78));
+        Check("coherent parent geometry retains the original padding",
+            ComposerDockTracker.ResolveLiveComposerBounds(new IntRect(1170, 1274, 737, 98), liveEditor, liveToolbar),
+            new IntRect(1170, 1274, 737, 98));
+        Check("a toolbar overlapping text cannot expand the composer",
+            ComposerDockTracker.ResolveLiveComposerBounds(staleParent, liveEditor, liveToolbar with { Y = 1290 }), staleParent);
+        Check("a toolbar outside the live editor width cannot expand the composer",
+            ComposerDockTracker.ResolveLiveComposerBounds(staleParent, liveEditor, liveToolbar with { X = 2000 }), staleParent);
+        var negativeComposer = new IntRect(-900, 100, 500, 200);
+        var negativeRow = new IntRect(-500, 190, 90, 42);
+        var negativeLeftCluster = ComposerDockTracker.BuildLeftClusterRect(
+            negativeComposer,
+            negativeRow.Top,
+            negativeRow.Bottom,
+            new[]
+            {
+                new IntRect(-850, 190, 80, 42),
+                new IntRect(-750, 190, 50, 42)
+            });
+        Check("negative-screen left cluster ends at the rightmost toolbar control",
+            negativeLeftCluster.Right, -700L);
+        var negativeComposerSnapshot = context with
+        {
+            ReferenceRect = new IntRect(-500, 200, 24, 24),
+            RowRect = negativeRow,
+            ComposerRect = negativeComposer,
+            LeftClusterRect = negativeLeftCluster
+        };
+        Check("left-cluster construction stays coherent on a negative-screen monitor",
+            ComposerDockTracker.IsCoherentUiaSnapshot(negativeComposerSnapshot), true);
+        var shiftedComposer = ComposerDockTracker.RefreshGeometry(
+            context,
+            context.ReferenceRect with { Y = context.ReferenceRect.Y - 32 },
+            context.ComposerRect with { Y = context.ComposerRect.Y - 32 },
+            context.RowRect with { Y = context.RowRect.Y - 32 });
+        Check("an internal composer move refreshes the toolbar row", shiftedComposer.RowCenterY, context.RowCenterY - 32);
+        Check("an internal composer move preserves coherent geometry", ComposerDockTracker.IsCoherentUiaSnapshot(shiftedComposer), true);
+        Check(
+            "a UIA snapshot with a reference outside its composer is rejected",
+            ComposerDockTracker.IsCoherentUiaSnapshot(context with { ReferenceRect = new IntRect(2200, 1396, 25, 25) }),
+            false);
+
         // A strip of a realistic measured size: "⚡ 192 tok/s · 2.4M tok · Cache 95%" measures
         // ~208 DIP at 13 DIP Segoe UI, so 208 + 2x6 DIP padding = 330 px at 150%.
         var size = OverlayLayoutCalculator.GetCapsuleSizeForText(208d, 144, 100);
         Check("the strip's height follows the native line box", size.Height, 33L);
         Check("the strip's width is the measured text plus padding", size.Width, 330L);
+        var screenCapsule = BoundWindowOverlay.CapsuleScreenBounds(new OverlayLayoutResult(
+            OverlayVisualState.Collapsed, CollapsedDisplayMode.TwoFields, ExpansionDirection.Down,
+            96, new IntRect(1000, 900, 330, 22), new IntRect(0, 0, 330, 22), default, 0));
+        Check("per-window hit tests use the capsule's screen X", screenCapsule.X, 1000L);
+        Check("per-window hit tests use the capsule's screen Y", screenCapsule.Y, 900L);
+        var measuredWidths = new[] { 357.1d, 218.5d };
+        Check("357 px budget selects the second measured variant after 12 px padding",
+            OverlayLayoutCalculator.SelectFittingCapsuleVariant(measuredWidths, 357, 96, 100), 1L);
+        Check("a moving reference allows an immediate shorter variant",
+            OverlayLayoutCalculator.PreventTransientWidening(1, 0, 4, referenceMoved: true), 1L);
+        Check("a moving reference holds the current shorter variant",
+            OverlayLayoutCalculator.PreventTransientWidening(0, 1, 4, referenceMoved: true), 1L);
+        Check("a settled reference allows widening to the chosen variant",
+            OverlayLayoutCalculator.PreventTransientWidening(0, 1, 4, referenceMoved: false), 0L);
 
         foreach (var (label, dock, expectedRight) in new[]
         {
@@ -313,6 +452,59 @@ internal static class SelfTest
             docked.WindowBounds.Y + (docked.WindowBounds.Height / 2),
             context.RowCenterY);
 
+        // Current left-hand monitor origin from Win32 is (-1080, -178). Moving the complete
+        // host/UIA geometry by that offset must move the strip by the same amount.
+        const int secondaryMonitorX = -1080;
+        const int secondaryMonitorY = -178;
+        static IntRect Translate(IntRect rect, int dx, int dy) => rect with
+        {
+            X = rect.X + dx,
+            Y = rect.Y + dy
+        };
+        var secondaryHost = host with
+        {
+            WindowBounds = Translate(host.WindowBounds, secondaryMonitorX, secondaryMonitorY),
+            ExtendedFrameBounds = Translate(host.ExtendedFrameBounds, secondaryMonitorX, secondaryMonitorY),
+            CaptionButtonBounds = host.CaptionButtonBounds is { } buttons
+                ? Translate(buttons, secondaryMonitorX, secondaryMonitorY)
+                : null,
+            WorkingArea = Translate(host.WorkingArea, secondaryMonitorX, secondaryMonitorY)
+        };
+        var secondaryDock = context with
+        {
+            ReferenceRect = Translate(context.ReferenceRect, secondaryMonitorX, secondaryMonitorY),
+            RowRect = Translate(context.RowRect, secondaryMonitorX, secondaryMonitorY),
+            ComposerRect = Translate(context.ComposerRect, secondaryMonitorX, secondaryMonitorY),
+            LeftClusterRect = Translate(context.LeftClusterRect, secondaryMonitorX, secondaryMonitorY)
+        };
+        Check("a coherent UIA snapshot remains coherent at the left monitor origin",
+            ComposerDockTracker.IsCoherentUiaSnapshot(secondaryDock), true);
+        var secondaryLayout = OverlayLayoutCalculator.Calculate(new OverlayLayoutRequest(
+            secondaryHost, AnchorMode.TitleBarTopRight, false, 0, false, null, 100, size, secondaryDock, 10d));
+        Check("negative-origin layout remains visible",
+            secondaryLayout.State == OverlayVisualState.Collapsed, true);
+        Check("negative-origin layout follows host translation in X",
+            secondaryLayout.WindowBounds.X, docked.WindowBounds.X + secondaryMonitorX);
+        Check("negative-origin layout follows host translation in Y",
+            secondaryLayout.WindowBounds.Y, docked.WindowBounds.Y + secondaryMonitorY);
+
+        var inlineComposer = context with
+        {
+            ComposerRect = new IntRect(995, 1373, 1105, 66)
+        };
+        var inlineLayout = OverlayLayoutCalculator.Calculate(new OverlayLayoutRequest(
+            host, AnchorMode.TitleBarTopRight, false, 0, false, null, 100, size, inlineComposer, 10d));
+        Check("one-row composer cannot borrow the editor/placeholder lane",
+            inlineLayout.State == OverlayVisualState.HiddenForSpace, true);
+        Check("separate input row preserves the normal toolbar lane",
+            OverlayLayoutCalculator.HasDedicatedToolbarSpace(context), true);
+        Check("single-line composer has no dedicated toolbar lane",
+            OverlayLayoutCalculator.HasDedicatedToolbarSpace(inlineComposer), false);
+        var inlineBudget = OverlayLayoutCalculator.ResolveReferenceLeft(inlineComposer, host.WindowBounds, host.Dpi)
+            - OverlayLayoutCalculator.ResolveStripLeftLimit(inlineComposer, host.WindowBounds, host.Dpi);
+        Check("single-line responsive budget hides even the narrowest variant",
+            OverlayLayoutCalculator.SelectFittingCapsuleVariant(new[] { 30d }, inlineBudget, host.Dpi, 100), -1L);
+
         // A gap wider than the strip allows is clamped up to the minimum rather than producing a
         // negative gap that would overlap the Context control.
         var tinyGap = OverlayLayoutCalculator.Calculate(new OverlayLayoutRequest(
@@ -343,12 +535,12 @@ internal static class SelfTest
 
         // ---- the responsive ladder -------------------------------------------------
         var variants = OverlayPresentationBuilder.BuildCapsuleVariants(
-            "192", "2.4M", "95%", hasUsage: true);
+            "192", "2.4M", "95%", "6%", "82%", hasUsage: true);
         Check("four verbosity levels", variants.Count, 4L);
-        Check("level 0 is the full strip", variants[0], "⚡ 192 tok/s · 2.4M tok · Cache 95%");
-        Check("level 1 drops the unit words", variants[1], "⚡ 192 t/s · 2.4M · 95%");
-        Check("level 2 drops the glyph as well", variants[2], "192 t/s · 2.4M · 95%");
-        Check("level 3 keeps the two unit-free quantities", variants[3], "2.4M · 95%");
+        Check("level 0 is the full strip", variants[0], "⚡ 192 tok/s · 2.4M tok · Cache 95% · 5h left 6% · Week left 82%");
+        Check("level 1 drops the unit words", variants[1], "⚡ 192 t/s · 2.4M · 95% · 5h 6% · W 82%");
+        Check("level 2 drops speed but retains token context", variants[2], "2.4M · 95% · 5h 6% · W 82%");
+        Check("level 3 preserves both quotas", variants[3], "5h 6% · W 82%");
         for (var index = 1; index < variants.Count; index++)
         {
             Check(
@@ -357,9 +549,56 @@ internal static class SelfTest
                 true);
         }
 
-        var waiting = OverlayPresentationBuilder.BuildCapsuleVariants("--", "--", "--", hasUsage: false);
-        Check("before any usage every number is --", waiting[0], "⚡ -- tok/s · -- tok · Cache --");
-        Check("the cache is never rendered as 0% when input is zero", waiting[3], "-- · --");
+        var waiting = OverlayPresentationBuilder.BuildCapsuleVariants(
+            "--", "--", "--", "--", "--", hasUsage: false, hasFiveHour: false);
+        Check("before any usage there is no speculative five-hour window", waiting[0], "⚡ -- tok/s · -- tok · Cache -- · Week left --");
+        Check("the narrow waiting form does not announce five-hour", waiting[3], "W --");
+        var waitingPanel = OverlayPresentationBuilder.CreateWaiting(
+            "Waiting", DisplayField.Total, DisplayField.Input,
+            DisplayField.FiveHourQuota | DisplayField.WeeklyQuota);
+        Check("waiting expanded rows omit the unknown five-hour field",
+            waitingPanel.ExpandedRows.Any(row => row.Field == DisplayField.FiveHourQuota), false);
+
+        var weeklyOnly = new TokenSnapshot(
+            "thread", "", 1, 1, 0, 0, 0, 0, 0, DateTime.UtcNow,
+            WeeklyRateLimit: new RolloutStreamState.RateLimitSnapshot(23, 10080, 1_900_000_000));
+        var plusSnapshot = weeklyOnly with
+        {
+            FiveHourRateLimit = new RolloutStreamState.RateLimitSnapshot(94, 300, 1_900_000_000)
+        };
+        Check("an actual five-hour bucket is included in the capsule",
+            OverlayPresentationBuilder.BuildMetricVariants(plusSnapshot)[0]
+                .Any(metric => metric.Icon == StripIcon.Clock && metric.Value == "6%"), true);
+        Check(
+            "an account without a five-hour bucket hides that window",
+            OverlayPresentationBuilder.BuildMetricVariants(weeklyOnly)[0]
+                .Any(metric => metric.Icon == StripIcon.Clock), false);
+        var weeklyOnlyVariants = OverlayPresentationBuilder.BuildCapsuleVariants(weeklyOnly);
+        Check("the narrow account form keeps the weekly quota", weeklyOnlyVariants[^1], "周 77%");
+        var complete = weeklyOnly with { InputTokens = 1000, OutputTokens = 200, CachedInputTokens = 800,
+            ContextUsedTokens = 500, ContextWindowTokens = 2000, Streaming = true };
+        var groups = OverlayPresentationBuilder.BuildMetricVariants(complete)[0];
+        Check("full strip distinguishes total from input and output", groups.Any(metric => metric.Icon == StripIcon.Tokens
+            && metric.Value == "1.2K") && groups.Any(metric => metric.Icon == StripIcon.Input && metric.Value == "1.0K")
+            && groups.Any(metric => metric.Icon == StripIcon.Output && metric.Value == "200"), true);
+        Check("cache shows both the count and hit rate", groups.Any(metric => metric.Icon == StripIcon.Cache
+            && metric.Value.Contains("800", StringComparison.Ordinal) && metric.Value.Contains("80%", StringComparison.Ordinal)), true);
+        Check("context ring is based on current context rather than cumulative input", groups.Any(metric =>
+            metric.Icon == StripIcon.Context && metric.Progress == 25 && metric.Value.Contains("500/2.0K", StringComparison.Ordinal)), true);
+        Check("missing context stays unknown", OverlayPresentationBuilder.BuildMetricVariants(weeklyOnly)[0]
+            .Any(metric => metric.Icon == StripIcon.Context && !metric.Available && metric.Value == "--"), true);
+        Check("a non-five-hour bucket never gets a five-hour label", OverlayPresentationBuilder.BuildMetricVariants(
+            plusSnapshot with { FiveHourRateLimit = new(5, 60, 1_900_000_000) })[0]
+            .Any(metric => metric.Icon == StripIcon.Clock), false);
+        var weeklyOnlyPanel = OverlayPresentationBuilder.Create(
+            weeklyOnly,
+            DisplayField.Total,
+            DisplayField.Input,
+            DisplayField.FiveHourQuota | DisplayField.WeeklyQuota);
+        Check("expanded rows omit a missing five-hour field",
+            weeklyOnlyPanel.ExpandedRows.Any(row => row.Field == DisplayField.FiveHourQuota), false);
+        Check("expanded rows keep the available weekly field",
+            weeklyOnlyPanel.ExpandedRows.Any(row => row.Field == DisplayField.WeeklyQuota), true);
 
         // ---- the glyph split -------------------------------------------------------
         var split = TokenStripForm.SplitLeadingIcon("⚡ 192 tok/s · 2.4M tok · Cache 95%");
@@ -368,6 +607,15 @@ internal static class SelfTest
         var noIcon = TokenStripForm.SplitLeadingIcon("2.4M · 95%");
         Check("a line without the glyph is untouched", noIcon.Icon.Length, 0L);
         Check("and keeps its text", noIcon.Body, "2.4M · 95%");
+
+        using var hostForm = new Form();
+        using var strip = new TokenStripForm();
+        _ = hostForm.Handle;
+        _ = strip.Handle;
+        Check("the strip has no native owner pointing at the host form",
+            strip.NativeOwnerHandle != hostForm.Handle, true);
+        Check("the strip is not globally topmost", strip.TopMost, false);
+        Check("the locked strip remains click-through", strip.IsClickThrough, true);
     }
 
     /// <summary>Enum-valued check; reports the names rather than the underlying numbers.</summary>
@@ -422,8 +670,8 @@ internal static class SelfTest
             afterA.ObserveLine(lines[index]);
         }
 
-        Check("turn A: TPS is exact", afterA.Tps.SmoothedTps, 200.0, 1e-9);
-        Check("turn A: LastTurnTps retained", afterA.Tps.LastTurnTps, 200.0, 1e-9);
+        Check("turn A: tool-call generation timing is incomplete", afterA.Tps.SmoothedTps is null, true);
+        Check("turn A: no unreliable final TPS retained", afterA.Tps.LastTurnTps is null, true);
         Check("turn A: denominator is 4000+3000 = 7000 ms", afterA.Tps.MergedModelElapsedMs, 7000L);
         Check("turn A: 5000 ms CommandExecution NOT in the denominator",
             afterA.Tps.MergedModelElapsedMs == 7000L, true);
@@ -486,6 +734,32 @@ internal static class SelfTest
     }
 
     // ----------------------------------------------------------- deduplication
+
+    private static void RunRateLimitParsing()
+    {
+        var state = new RolloutStreamState();
+        state.ObserveLine(RateLimitsEvent("{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":94,\"window_minutes\":300,\"resets_at\":1790000000},\"secondary\":{\"used_percent\":18,\"window_minutes\":10080,\"resets_at\":1791000000}}"));
+        Check("Plus primary 300-minute window maps to five-hour", state.FiveHourRateLimit?.UsedPercent, 94d, 0.001d);
+        Check("Plus secondary 10080-minute window maps to weekly", state.WeeklyRateLimit?.UsedPercent, 18d, 0.001d);
+        Check("remaining is derived from official 5h used percent", state.FiveHourRateLimit?.RemainingPercent, 6d, 0.001d);
+        Check("remaining is derived from official weekly used percent", state.WeeklyRateLimit?.RemainingPercent, 82d, 0.001d);
+
+        state.ObserveLine(RateLimitsEvent("{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":23,\"window_minutes\":10080,\"resets_at\":1792000000},\"secondary\":null}"));
+        Check("Prolite primary is mapped by duration to weekly", state.WeeklyRateLimit?.UsedPercent, 23d, 0.001d);
+        Check("new codex snapshot clears stale five-hour window", state.FiveHourRateLimit is null, true);
+        Check("Prolite weekly remaining", state.WeeklyRateLimit?.RemainingPercent, 77d, 0.001d);
+        Check("a quota snapshot is current before its reset", state.WeeklyRateLimit?.IsCurrentAt(1_791_999_999) == true, true);
+        Check("a quota snapshot expires at its reset", state.WeeklyRateLimit?.IsCurrentAt(1_792_000_000) == true, false);
+
+        state.ObserveLine("{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":null}}");
+        Check("null rate_limits preserves the previous snapshot", state.WeeklyRateLimit?.UsedPercent, 23d, 0.001d);
+
+        state.ObserveLine(RateLimitsEvent("{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":101,\"window_minutes\":300,\"resets_at\":1790000000},\"secondary\":{\"used_percent\":-1,\"window_minutes\":10080,\"resets_at\":1791000000}}"));
+        Check("out-of-range percentages are not fabricated", state.FiveHourRateLimit is null && state.WeeklyRateLimit is null, true);
+    }
+
+    private static string RateLimitsEvent(string rateLimits) =>
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":" + rateLimits + "}}";
 
     private static void RunDeduplication(TextWriter stdout)
     {
@@ -604,7 +878,7 @@ internal static class SelfTest
             outputTokens: 1_000);
         Check("tool windows do not extend the model union", withTool.Tps.MergedModelElapsedMs, 10_000L);
         Check("tool windows do not create intervals", withTool.Tps.ModelIntervals.Count, 1);
-        Check("TPS unchanged by tool time", withTool.Tps.SmoothedTps, 100.0, 1e-9);
+        Check("tool arguments cannot borrow reasoning/message timing", withTool.Tps.SmoothedTps is null, true);
 
         // Disjoint windows must still be summed end to end.
         var disjoint = new RolloutStreamState();
@@ -694,12 +968,12 @@ internal static class SelfTest
         Check("A) state is generating", state.Tps.StateDescription, "generating");
 
         state.ObserveLine(ItemCompleted("turn-1", "CommandExecution", 2_000L, 9_000L));
-        Check("A) tool execution does not zero the TPS", state.Tps.DisplayTps, 300.0, 1e-9);
-        Check("A) tool execution marks the value as held", state.Tps.IsHeld, true);
+        Check("A) tool completion invalidates incomplete generation timing", state.Tps.DisplayTps is null, true);
+        Check("A) an invalid sample is not retained as held", state.Tps.IsHeld, false);
 
         state.ObserveLine(TaskComplete("turn-1"));
-        Check("B) turn end retains the final TPS", state.Tps.DisplayTps, 300.0, 1e-9);
-        Check("B) state is completed", state.Tps.StateDescription, "completed");
+        Check("B) turn end does not resurrect invalid TPS", state.Tps.DisplayTps is null, true);
+        Check("B) state identifies unavailable timing", state.Tps.StateDescription, "unavailable-timing");
 
         state.ObserveLine(TaskStarted("turn-2"));
         Check("D) the next turn again shows -- until it produces output", state.Tps.DisplayTps is null, true);
@@ -871,6 +1145,26 @@ internal static class SelfTest
             CodexIdentityRules.Explain("ChatGPT", officialFamily, officialPath).StartsWith("accepted"),
             true);
 
+        // Multiple Codex top-level windows can share one Electron process. Foreground selection must
+        // follow the exact window the user activated; the background fallback may choose the largest.
+        var windows = new[]
+        {
+            new WindowCandidateFacts(
+                new IntPtr(11), 42, true, true, false, IntPtr.Zero, 0,
+                new IntRect(0, 0, 900, 700), "Chrome_WidgetWin_1"),
+            new WindowCandidateFacts(
+                new IntPtr(12), 42, true, true, false, IntPtr.Zero, 0,
+                new IntRect(0, 0, 1400, 900), "Chrome_WidgetWin_1")
+        };
+        Check(
+            "foreground selection follows the exact Codex host instead of its larger sibling",
+            CodexWindowClassifier.Select(windows, new IntPtr(11))?.Host.Handle == new IntPtr(11),
+            true);
+        Check(
+            "background fallback chooses a verified visible host",
+            CodexWindowClassifier.SelectAny(windows, 42)?.Host.Handle == new IntPtr(12),
+            true);
+
         // The pre-filter has to accept both spellings: Process.GetProcessesByName reports "ChatGPT"
         // while a Toolhelp32 snapshot reports "ChatGPT.exe". Comparing only one of them finds nothing
         // and the watcher goes blind while Codex is running.
@@ -901,9 +1195,9 @@ internal static class SelfTest
         // --- what Windows will launch at logon ---
         const string exe = @"C:\Program Files\CodexStatusbar\CodexStatusbar.exe";
         Check(
-            "the Run command quotes the path and appends --background",
+            "the startup command quotes the path and appends production arguments",
             StartupManager.BuildCommand(exe),
-            "\"" + exe + "\" --background");
+            "\"" + exe + "\" --background --scheduled");
         Check(
             "the quoted path round-trips out of the Run value",
             StartupManager.ParseExecutablePath(StartupManager.BuildCommand(exe)),
@@ -1004,6 +1298,91 @@ internal static class SelfTest
             LifecycleRules.TickIntervalFor(CodexLifecycleState.Active),
             350);
 
+        var lifecycle = new LifecycleController(new DebugDiagnostics(false));
+        var attachedPids = new List<int>();
+        var detachCount = 0;
+        lifecycle.AttachRequested += process => attachedPids.Add(process.ProcessId);
+        lifecycle.DetachRequested += () => detachCount++;
+        var firstProcess = new CodexProcessInfo(101, officialFamily, "", officialPath, "", "test", true);
+        var now = DateTime.UtcNow;
+        lifecycle.Observe(firstProcess, false, false, false, now);
+        lifecycle.Observe(firstProcess, true, true, true, now);
+        Check("initial process reaches active", lifecycle.State, CodexLifecycleState.Active);
+        var replacementProcess = firstProcess with { ProcessId = 202 };
+        lifecycle.Observe(replacementProcess, true, true, true, now);
+        Check("browser replacement detaches the old subsystems once", detachCount, 1);
+        Check("browser replacement starts the new process", string.Join(',', attachedPids), "101,202");
+        Check("browser replacement updates the lifecycle PID", lifecycle.Codex.ProcessId, 202);
+        Check("old readiness cannot accept the replacement", lifecycle.State, CodexLifecycleState.Attaching);
+        Check("old readiness flags are cleared", lifecycle.IpcConnected || lifecycle.SessionReady || lifecycle.UiaReady, false);
+        lifecycle.Observe(replacementProcess, false, false, false, now);
+        Check("replacement remains pending until fresh readiness", lifecycle.State, CodexLifecycleState.Attaching);
+        lifecycle.Observe(replacementProcess, false, false, true, now);
+        Check("fresh placement accepts the replacement", lifecycle.State, CodexLifecycleState.Active);
+        Check("stable replacement does not detach again", detachCount, 1);
+
+        const string sid = "S-1-5-21-1-2-3-1000";
+        var task = System.Xml.Linq.XDocument.Parse(ScheduledStartup.BuildXml(@"C:\User & Data\CodexStatusbar.exe", sid));
+        System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        string? TaskValue(string element) => element == "Interval"
+            ? task.Descendants(ns + "RestartOnFailure").Elements(ns + element).SingleOrDefault()?.Value
+            : task.Descendants(ns + element).SingleOrDefault()?.Value;
+        Check("task action round-trips spaces and XML characters", TaskValue("Command"), @"C:\User & Data\CodexStatusbar.exe");
+        Check("task action has only the production arguments", TaskValue("Arguments"), "--background --scheduled");
+        Check("task uses the interactive user token", TaskValue("LogonType"), "InteractiveToken");
+        Check("task never asks for elevation", TaskValue("RunLevel"), "LeastPrivilege");
+        Check("task runs only for its own logon SID", task.Descendants(ns + "UserId").All(e => e.Value == sid), true);
+        Check("task waits ten seconds for the desktop", TaskValue("Delay"), "PT10S");
+        Check("task has no runtime cutoff", TaskValue("ExecutionTimeLimit"), "PT0S");
+        Check("task can start on battery", TaskValue("DisallowStartIfOnBatteries"), "false");
+        Check("task does not stop on battery", TaskValue("StopIfGoingOnBatteries"), "false");
+        Check("task catches up a delayed launch", TaskValue("StartWhenAvailable"), "true");
+        Check("task needs no network", TaskValue("RunOnlyIfNetworkAvailable"), "false");
+        Check("task ignores another concurrent task run", TaskValue("MultipleInstancesPolicy"), "IgnoreNew");
+        Check("task retries failures three times", TaskValue("Count"), "3");
+        Check("task retry is bounded to one per minute", TaskValue("Interval"), "PT1M");
+        Check("task trigger accepts the original SID", ScheduledStartup.MatchesUser(sid, sid, @"PC\User"), true);
+        Check("task trigger accepts the scheduler-normalized account", ScheduledStartup.MatchesUser(@"pc\user", sid, @"PC\User"), true);
+        Check("task trigger rejects another user", ScheduledStartup.MatchesUser(@"PC\Other", sid, @"PC\User"), false);
+        Check("task trigger rejects a missing user", ScheduledStartup.MatchesUser(null, sid, @"PC\User"), false);
+        Check("task periodically recovers a completed failed action",
+            task.Descendants(ns + "TimeTrigger").Elements(ns + "Repetition").Elements(ns + "Interval").Single().Value, "PT1M");
+        var recoveryNow = DateTime.UtcNow;
+        Check("a fresh recovery window can start", ScheduledLaunchPolicy.MayAttempt(null, "logon-a", recoveryNow), true);
+        Check("three rapid attempts can retry once", ScheduledLaunchPolicy.MayAttempt(
+            new("logon-a", recoveryNow, 3), "logon-a", recoveryNow), true);
+        Check("four rapid attempts pause the recovery loop", ScheduledLaunchPolicy.MayAttempt(
+            new("logon-a", recoveryNow, 4), "logon-a", recoveryNow), false);
+        Check("a new Windows logon has a fresh recovery budget", ScheduledLaunchPolicy.MayAttempt(
+            new("logon-a", recoveryNow, 4), "logon-b", recoveryNow), true);
+        Check("recovery resumes after the bounded window", ScheduledLaunchPolicy.MayAttempt(
+            new("logon-a", recoveryNow.AddMinutes(-10), 4), "logon-a", recoveryNow), true);
+        Check("a relative registration never matches", StartupManager.PathMatches("CodexStatusbar.exe", exe), false);
+        Check("a malformed registration never crashes matching", StartupManager.PathMatches("\"\0bad.exe\"", exe), false);
+        Check("wrong startup arguments are repaired", StartupStatus.ResolveAction(true, true,
+            "\"" + exe + "\" --debug --thread stale", exe), StartupRegistryAction.RepairPath);
+
+        using var currentProcess = System.Diagnostics.Process.GetCurrentProcess();
+        var currentRuntime = new RuntimeStatus(1, currentProcess.Id, currentProcess.StartTime.ToUniversalTime(),
+            Environment.ProcessPath!, "test", DateTime.UtcNow, "ACTIVE", 0, false, null);
+        Check("runtime status verifies the actual process identity", RuntimeDiagnostics.IsLive(currentRuntime), true);
+        Check("runtime status rejects a reused PID", RuntimeDiagnostics.IsLive(currentRuntime with {
+            ProcessStartedUtc = currentRuntime.ProcessStartedUtc.AddTicks(-1) }), false);
+        Check("runtime status rejects a different executable", RuntimeDiagnostics.IsLive(currentRuntime with {
+            ExecutablePath = @"C:\Other\CodexStatusbar.exe" }), false);
+        Check("stopped runtime is never live", RuntimeDiagnostics.IsLive(currentRuntime with { State = "STOPPED" }), false);
+        Check("missing runtime is never live", RuntimeDiagnostics.IsLive(null), false);
+        var published=currentRuntime with{Windows=[new(1,true,true,true,"visible top bar (chat tab row): screen=old")],OverlayVisible=true};
+        var next=published with{UpdatedUtc=published.UpdatedUtc.AddMilliseconds(250)};
+        Check("unchanged runtime waits for heartbeat instead of writing every tick",RuntimePublicationPolicy.ShouldPublish(published,next),false);
+        Check("visibility loss publishes without waiting ten seconds",RuntimePublicationPolicy.ShouldPublish(published,next with{OverlayVisible=false}),true);
+        Check("a hidden second window publishes even if the first stays visible",RuntimePublicationPolicy.ShouldPublish(published,next with{Windows=[new(1,true,true,true,"visible top bar (chat tab row): screen=old"),new(2,false,true,false,"waiting")]}),true);
+        Check("binding loss publishes immediately",RuntimePublicationPolicy.ShouldPublish(published,next with{Windows=[new(1,true,true,false,"visible top bar (chat tab row): screen=old")]}),true);
+        Check("geometry readiness publishes immediately",RuntimePublicationPolicy.ShouldPublish(published,next with{Windows=[new(1,true,false,true,"visible top bar (chat tab row): screen=old")]}),true);
+        Check("hidden reason changes publish immediately",RuntimePublicationPolicy.ShouldPublish(published,next with{Windows=[new(1,false,true,true,"top bar covered by another window")]}),true);
+        Check("routine movement does not flood the runtime file",RuntimePublicationPolicy.ShouldPublish(published,next with{Windows=[new(1,true,true,true,"visible top bar (chat tab row): screen=new")]}),false);
+        Check("runtime heartbeat still publishes unchanged status",RuntimePublicationPolicy.ShouldPublish(published,published with{UpdatedUtc=published.UpdatedUtc.AddSeconds(10)}),true);
+
         // --- settings v4 ---
         var upgraded = OverlaySettings.ParseJson(
             "{\"settingsVersion\":3,\"positionMode\":\"ComposerContextLeft\",\"contextGapDip\":10}");
@@ -1025,7 +1404,7 @@ internal static class SelfTest
             "{\"settingsVersion\":4,\"startWithWindows\":false,\"startupConfigured\":true}");
         Check("a v4 file that turned it off stays off", turnedOff.Settings.StartWithWindows, false);
         Check("and is already configured, so nothing re-enables it", turnedOff.Settings.StartupConfigured, true);
-        Check("a current file is not rewritten", turnedOff.MustPersist, false);
+        Check("a v4 file is upgraded once", turnedOff.MustPersist, true);
 
         var turnedOn = OverlaySettings.ParseJson(
             "{\"settingsVersion\":4,\"startWithWindows\":true,\"startupConfigured\":true}");
@@ -1040,9 +1419,154 @@ internal static class SelfTest
             OverlaySettings.ParseJson(turnedOn.Settings.Serialize()).Settings.SettingsVersion,
             OverlaySettings.CurrentSettingsVersion);
         Check(
-            "the previous position settings survived the version bump",
+            "unspecified position defaults to the top bar",
             turnedOn.Settings.PositionMode,
+            OverlayPositionMode.TopBar);
+    }
+
+    private static void RunTopBarDock()
+    {
+        var hostSurface = new WindowSurfaceCandidate(10, 100, true, false, new IntRect(0, 0, 1000, 700));
+        var utility = new WindowSurfaceCandidate(20, 200, true, false, new IntRect(200, 0, 700, 500));
+        Check("transparent layered pet bounds do not hide the underlying header",
+            CodexWindowLocator.IsUnderlyingWindowKnownHost([utility with { ClickThroughLayered = true }, hostSurface],
+                new Point(500, 70), new HashSet<long>(), 10, 100, 999), true);
+        Check("ordinary overlapping windows still hide the header",
+            CodexWindowLocator.IsUnderlyingWindowKnownHost([utility, hostSurface],
+                new Point(500, 70), new HashSet<long>(), 10, 100, 999), false);
+        using (var cloud = new CloudMetricsMonitor())
+        {
+            var waiting = cloud.GetWaitingSnapshot();
+            var presentation = OverlayPresentationBuilder.Create(waiting, DisplayField.Tps,
+                DisplayField.Total, DisplayFieldRules.PrimaryStripMask);
+            Check("unmatched header never reuses prior conversation usage", !waiting.HasUsage
+                && waiting.ThreadId == CloudMetricsMonitor.UnboundThreadId && waiting.Tps is null, true);
+            Check("unmatched header renders structured metrics with unknown values",
+                presentation.MetricVariants![0].Any(m => m.Icon == StripIcon.Tokens && m.Value == "--"), true);
+            Check("unmatched header explains the missing conversation",
+                presentation.MetricVariants![0].Any(m => m.Icon == StripIcon.Status && m.Value == "未绑定"), true);
+            Check("unmatched header never invents a five-hour quota",
+                presentation.MetricVariants!.All(v => v.All(m => m.Icon != StripIcon.Clock)), true);
+            using var form = new TokenStripForm();
+            form.SetPresentation(presentation);
+            var area = new IntRect(0, 0, 1065, 1313);
+            var host = new CodexWindowInfo(new IntPtr(1), area, area, null, area, 96, default);
+            var layout = TopBarDockTracker.CalculateLayout(host, new IntRect(589, 58, 356, 24),
+                form.MeasureCapsuleWidthsDip(96), 100, out _);
+            Check("Settings or new-chat header can display without conversation metadata", layout is not null, true);
+        }
+        var migrated = OverlaySettings.ParseJson(
+            "{\"settingsVersion\":4,\"positionMode\":\"ComposerContextLeft\",\"overlayScalePercent\":110}");
+        Check("previous composer default migrates to the top bar", migrated.Settings.PositionMode,
+            OverlayPositionMode.TopBar);
+        Check("migration preserves the chosen scale", migrated.Settings.OverlayScalePercent, 110);
+        var selected = OverlaySettings.CreateDefault();
+        selected.PositionMode = OverlayPositionMode.ComposerContextLeft;
+        var reloaded = OverlaySettings.ParseJson(selected.Serialize());
+        Check("tray composer choice survives restart", reloaded.Settings.PositionMode,
             OverlayPositionMode.ComposerContextLeft);
+        Check("current settings do not migrate again", reloaded.MustPersist, false);
+        selected.PositionMode = OverlayPositionMode.TopBar;
+        Check("tray top bar choice survives restart", OverlaySettings.ParseJson(selected.Serialize()).Settings.PositionMode,
+            OverlayPositionMode.TopBar);
+        Check("manual position survives migration", OverlaySettings.ParseJson(
+            "{\"settingsVersion\":4,\"positionMode\":\"FollowCodex\"}").Settings.PositionMode,
+            OverlayPositionMode.FollowCodex);
+
+        foreach (var dpi in new[] { 96u, 120u, 144u, 192u })
+        {
+            var factor = dpi / 96d;
+            IntRect R(int x, int y, int w, int h) => new(-2000 + (int)(x * factor),
+                -300 + (int)(y * factor), (int)(w * factor), (int)(h * factor));
+            var bounds = R(0, 0, 1000, 700);
+            var host = new CodexWindowInfo(new IntPtr(1), bounds, bounds, null, bounds, dpi, default);
+            var plus = R(270, 10, 28, 28);
+            var button = R(820, 10, 28, 28);
+            var lane = TopBarDockTracker.CalculateLane(host, plus, [plus, button, R(900, 10, 28, 28)]);
+            var layout = TopBarDockTracker.CalculateLayout(host, lane, [300d, 150d, 40d], 100, out var variant);
+            Check($"top bar clears tabs and right controls at {dpi} DPI", layout is not null
+                && layout.WindowBounds.Left > plus.Right && layout.WindowBounds.Right < button.Left, true);
+            Check($"top bar shows full metrics when space allows at {dpi} DPI", variant, 0);
+            Check($"top bar begins immediately after the new-tab gap at {dpi} DPI",
+                layout!.WindowBounds.Left, lane.Left);
+            var sample = new TokenSnapshot("width-test", "", 17_000_000, 16_000_000, 15_500_000,
+                1_000_000, 0, 500, 2000, DateTime.UtcNow, Tps: 123.4,
+                WeeklyRateLimit: new(14, 10080, 1_900_000_000));
+            foreach (var cloud in new[] { false, true })
+            {
+                var snapshot = sample with { Source = cloud ? "cloud-ipc" : "local", ProseTps = cloud ? 32.5 : null };
+                using var form = new TokenStripForm();
+                var presentation = OverlayPresentationBuilder.Create(snapshot, DisplayField.Tps, DisplayField.Total, DisplayFieldRules.PrimaryStripMask);
+                form.SetPresentation(presentation);
+                var screenshotLane = lane with { Width = (int)(356 * factor) };
+                var fitted = TopBarDockTracker.CalculateLayout(host, screenshotLane, form.MeasureCapsuleWidthsDip(dpi), 100, out var chosen);
+                var icons = chosen < 0 ? [] : presentation.MetricVariants![chosen].Select(metric => metric.Icon).ToArray();
+                Check($"356 DIP header retains speed, total, cache, context and week ({cloud}, {dpi} DPI)",
+                    fitted is not null && new[] { StripIcon.Speed, StripIcon.Tokens, StripIcon.Cache, StripIcon.Context, StripIcon.Calendar }.All(icons.Contains), true);
+                Check($"356 DIP header begins at its safe left boundary ({cloud}, {dpi} DPI)",
+                    fitted?.WindowBounds.Left == screenshotLane.Left && fitted.WindowBounds.Right <= screenshotLane.Right, true);
+                if (cloud) Check($"condensed cloud speed retains its prose scope at {dpi} DPI",
+                    presentation.MetricVariants![chosen].Any(metric => metric.Icon == StripIcon.Speed && metric.Label.Contains("正文")), true);
+                Check($"original narrow header width remains filled ({cloud}, {dpi} DPI)",
+                    fitted?.WindowBounds.Width == screenshotLane.Width, true);
+                var wideArea = R(0, 0, 5000, 700);
+                var wideHost = host with { WindowBounds = wideArea, ExtendedFrameBounds = wideArea, WorkingArea = wideArea };
+                var previousWidth = 0;
+                foreach (var budget in new[] { 180, 276, 356, 520, 760, 1100, 1702 })
+                {
+                    var resizedLane = lane with { Width = (int)(budget * factor) };
+                    var resized = TopBarDockTracker.CalculateLayout(wideHost, resizedLane,
+                        form.MeasureCapsuleWidthsDip(dpi), 100, out var resizedVariant);
+                    Check($"resized header stays within lane and anchored left ({cloud}, {dpi}, {budget})",
+                        resized is not null && resized.WindowBounds.Left >= resizedLane.Left
+                        && resized.WindowBounds.Left == resizedLane.Left && resized.WindowBounds.Right <= resizedLane.Right, true);
+                    Check($"header scales monotonically with available width ({cloud}, {dpi}, {budget})",
+                        resized is not null && resized.WindowBounds.Width >= previousWidth, true);
+                    previousWidth = resized?.WindowBounds.Width ?? 0;
+                    if (budget == 1702)
+                        Check($"maximized header keeps full content without excessive stretching ({cloud}, {dpi})",
+                            resizedVariant == 0 && resized!.WindowBounds.Width < resizedLane.Width * .85, true);
+                }
+            }
+            Check($"maximized group gaps are capped at 26 DIP ({dpi})",
+                TokenStripForm.ResolveMetricGroupGap((float)(18 * factor), (float)(140 * factor), (float)factor)
+                    == (float)Math.Ceiling(26 * factor), true);
+            var narrow = lane with { Width = (int)(180 * factor) };
+            var compact = TopBarDockTracker.CalculateLayout(host, narrow, [300d, 150d, 40d], 100, out variant);
+            Check($"top bar abbreviates instead of covering controls at {dpi} DPI",
+                compact is not null && variant == 1 && compact.WindowBounds.Right <= narrow.Right, true);
+            Check($"top bar hides when even the shortest variant cannot fit at {dpi} DPI",
+                TopBarDockTracker.CalculateLayout(host, lane with { Width = 1 }, [300d, 150d, 40d], 100, out _) is null, true);
+        }
+    }
+
+    private static void RunIpcActiveRoute()
+    {
+        using var monitor = new CodexIpcActiveThreadMonitor();
+        monitor.ProcessFrame(IpcFollowingFrame("01a13a4e-local-previous", "local", following: true));
+        monitor.ProcessFrame(IpcFollowingFrame("01a135d7-local-current", "local", following: true));
+        monitor.ProcessFrame(IpcFollowingFrame("01a13eff-durable-first", "durable", following: true));
+        monitor.ProcessFrame(IpcFollowingFrame("01a13025-durable-latest", "durable", following: true));
+        Check("late durable routes do not override the current local conversation",
+            monitor.GetStatus().ThreadId, "01a135d7-local-current");
+
+        monitor.ProcessFrame(IpcFollowingFrame("01a135d7-local-current", "local", following: false));
+        Check("cancelling the local route falls back to the latest durable route",
+            monitor.GetStatus().ThreadId, "01a13025-durable-latest");
+
+        monitor.ProcessFrame(IpcFollowingFrame("01a14000-local-next", "local", following: true));
+        Check("a newly followed local conversation takes precedence again",
+            monitor.GetStatus().ThreadId, "01a14000-local-next");
+    }
+
+    private static byte[] IpcFollowingFrame(string conversationId, string hostId, bool following)
+    {
+        var json = "{\"type\":\"broadcast\",\"sourceClientId\":\"codex-statusbar\","
+            + "\"method\":\"thread-stream-following-changed\",\"params\":{"
+            + "\"conversationId\":\"" + conversationId + "\","
+            + "\"hostId\":\"" + hostId + "\","
+            + "\"following\":" + (following ? "true" : "false") + "}}";
+        return Encoding.UTF8.GetBytes(json);
     }
 
     /// <summary>

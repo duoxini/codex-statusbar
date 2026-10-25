@@ -7,9 +7,10 @@
     <Nullable>enable</Nullable>
     <AssemblyName>CodexStatusbar</AssemblyName>
     <RootNamespace>CodexStatusbar</RootNamespace>
-    <Version>1.0.0-rc3</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <ApplicationIcon>Assets\CodexStatusbar.ico</ApplicationIcon>
+    <Version>1.0.17</Version>
+    <AssemblyVersion>1.0.17.0</AssemblyVersion>
+    <FileVersion>1.0.17.0</FileVersion>
     <Product>CodexStatusbar</Product>
     <Copyright>MIT licensed</Copyright>
     <!--
@@ -20,8 +21,8 @@
     -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>soleillevant0125; CodexStatusbar contributors</Authors>
-    <Description>A read-only 3-metric Windows status strip (TPS / total tokens / cache hit) for Codex Desktop.</Description>
-    <RepositoryUrl>https://github.com/dongyue-19/codex-statusbar</RepositoryUrl>
+    <Description>A Windows desktop companion with conversation metrics, quota and automatic reconnect for Codex Desktop.</Description>
+    <RepositoryUrl>https://github.com/duoxini/codex-statusbar</RepositoryUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
     <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
@@ -32,6 +33,11 @@
     <DebugSymbols>false</DebugSymbols>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\CodexStatusbar.ico" />
+    <EmbeddedResource Include="Assets\DesktopAgentAvatars\*.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <!--

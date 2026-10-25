@@ -4,7 +4,11 @@ rem CodexStatusbar launcher - double-click to start the overlay.
 rem Self-contained build: no .NET runtime installation is required.
 
 set "ROOT=%~dp0"
-set "EXE=%ROOT%dist\CodexStatusbar.exe"
+set "EXE=%LOCALAPPDATA%\Programs\CodexStatusbar\CodexStatusbar.exe"
+
+if not exist "%EXE%" (
+    set "EXE=%ROOT%dist\CodexStatusbar.exe"
+)
 
 if not exist "%EXE%" (
     set "EXE=%ROOT%src\CodexStatusbar\bin\Release\net10.0-windows\CodexStatusbar.exe"
@@ -21,6 +25,7 @@ if not exist "%EXE%" (
     exit /b 1
 )
 
+rem A running instance re-detects Codex and restores visibility on a second launch.
 rem Pass through any extra arguments, e.g.  start-monitor.bat --debug
 start "" "%EXE%" %*
 exit /b 0
