@@ -36,8 +36,12 @@ internal static class AgentHoverTests
         panel.UpdateContent(agents,OverlayThemePalette.For(OverlayThemeKind.Light),1);
         panel.Bounds=AgentDetailsForm.OuterBounds(new(0,0,340,528),1);
         Check("agent popup renders eight independent rows at normal size",panel.VisibleRows==8);
+        var firstSpeed = panel.SpeedAt(new Point(panel.Left + 310, panel.Top + 62));
+        Check("child TPS hover resolves the displayed agent", firstSpeed?.Agent.ThreadId == agents[0].ThreadId);
+        Check("child name is not a TPS hover target", panel.SpeedAt(new Point(panel.Left + 90, panel.Top + 62)) is null);
         panel.ScrollRows(100);
         Check("agent scrolling reaches the final sibling",panel.FirstRow==17);
+        Check("child TPS hover follows pagination", panel.SpeedAt(new Point(panel.Left + 310, panel.Top + 62))?.Agent.ThreadId == AgentSpeedMonitor.DisplayOrder(agents)[17].ThreadId);
         panel.UpdateContent(agents.Select(a=>a with {Tps=91}).ToArray(),OverlayThemePalette.For(OverlayThemeKind.Light),1);
         Check("speed refresh preserves scroll position",panel.FirstRow==17);
         panel.Bounds=AgentDetailsForm.OuterBounds(new(0,0,340,248),1);
@@ -80,10 +84,18 @@ internal static class AgentHoverTests
             var anchor=strip.ChildAgentScreenBounds();
             Check($"agent hover anchor uses fitted metric coordinates {dpi}/{width}",!anchor.IsEmpty && strip.Bounds.Contains(anchor)
                 && anchor==strip.ChildAgentScreenBounds());
+            var speedAnchor = strip.TpsScreenBounds();
+            var childSpeedAnchor = strip.ChildTpsScreenBounds();
+            Check($"child TPS value has a separate hover target {dpi}/{width}",
+                !childSpeedAnchor.IsEmpty && anchor.Contains(childSpeedAnchor)
+                && childSpeedAnchor.Right < anchor.Right && !childSpeedAnchor.IntersectsWith(speedAnchor));
+            Check($"root TPS hover stays separate from child summary {dpi}/{width}",
+                !speedAnchor.IsEmpty && strip.Bounds.Contains(speedAnchor) && !speedAnchor.IntersectsWith(anchor));
             _ = strip.Handle;
             Check($"agent hover preserves strip native click-through {dpi}/{width}",strip.IsClickThrough);
             strip.SetPresentation(OverlayPresentationBuilder.Create(snapshot with {AgentSpeeds=[]},DisplayField.Tps,DisplayField.Total,DisplayFieldRules.PrimaryStripMask));
             Check($"agent hover anchor clears on conversation change {dpi}/{width}",strip.ChildAgentScreenBounds().IsEmpty);
+            Check($"child TPS target clears on conversation change {dpi}/{width}",strip.ChildTpsScreenBounds().IsEmpty);
             var ended=snapshot with{AgentSpeeds=Samples(3).Select(a=>a with{Streaming=false,State="已结束"}).ToArray()};
             strip.SetPresentation(OverlayPresentationBuilder.Create(ended,DisplayField.Tps,DisplayField.Total,DisplayFieldRules.PrimaryStripMask));
             layout=TopBarDockTracker.CalculateLayout(host,new(-1800,50,(int)(width*f),(int)(24*f)),strip.MeasureCapsuleWidthsDip(dpi),100,out variant);

@@ -5,7 +5,8 @@ namespace CodexStatusbar;
 
 internal sealed record AgentThreadRecord(string Id, string ParentId, string Path, string? Model, string? Name = null);
 internal sealed record AgentThreadSpeed(string ThreadId, string Name, string Model, double? Tps,
-    bool Held, bool Streaming, string State, DateTime? StartedUtc = null, LocalSpeedSample? Sample = null);
+    bool Held, bool Streaming, string State, DateTime? StartedUtc = null, LocalSpeedSample? Sample = null,
+    LocalSpeedSample? RecentSample = null);
 
 internal static partial class StateDatabase
 {
@@ -186,7 +187,7 @@ internal sealed class AgentSpeedMonitor
         if (state.DisplayTps is null && tracker.TimingUnavailableReason is not null) status += " · 计时不足";
         return new(record.Id, CleanName(record.Name, record.Id), state.Model ?? record.Model ?? "未知模型",
             ready ? state.DisplayTps : null, ready && state.DisplayTpsHeld, ready && tracker.Streaming,
-            status, state.CurrentTurnStartedUtc, state.ResponseSpeeds.Sample);
+            status, state.CurrentTurnStartedUtc, state.ResponseSpeeds.Sample, state.ResponseSpeeds.RecentSample);
     }
 
     internal static string CleanName(string? name, string id)

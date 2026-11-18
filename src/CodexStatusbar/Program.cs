@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Text;
@@ -327,7 +328,8 @@ internal sealed record TokenSnapshot(
     string? Model = null,
     DateTime? TurnStartedUtc = null,
     IReadOnlyList<AgentThreadSpeed>? AgentSpeeds = null,
-    LocalSpeedSample? SpeedSample = null)
+    LocalSpeedSample? SpeedSample = null,
+    LocalSpeedSample? RecentSpeedSample = null)
 {
     public double? CacheHitPercent => MetricFormat.CacheHitPercent(InputTokens, CachedInputTokens);
 
@@ -365,6 +367,7 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
 
     private readonly object _sync = new();
     private readonly Dictionary<string, ActiveConversation> _activeByWindow = new(StringComparer.Ordinal);
+    private IReadOnlySet<FollowedThreadIdentity> _followedSnapshot = Array.Empty<FollowedThreadIdentity>().ToFrozenSet();
     private CancellationTokenSource? _cancellation;
     private Task? _runner;
     private string? _activeThreadId;
@@ -473,6 +476,13 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
                 _version,
                 _lastError);
         }
+    }
+
+    /// <summary>Returns a detached snapshot of every conversation currently followed by IPC clients.</summary>
+    public IReadOnlySet<FollowedThreadIdentity> GetFollowedThreads()
+    {
+        lock (_sync)
+            return _followedSnapshot;
     }
 
     private async Task RunAsync(CancellationToken cancellationToken)
@@ -624,20 +634,23 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
             return;
         }
 
-        // The client id identifies the window; a broadcast that omits it is still followed.
-        var key = $"{sourceClientId ?? "unattributed"}\u001f{hostId}";
+        // One IPC client can follow several conversations in one host. Keep each identity until
+        // its matching unfollow arrives; sourceClientId remains the owner for disconnect cleanup.
+        var key = $"{sourceClientId ?? "unattributed"}\u001f{hostId}\u001f{conversationId}";
         lock (_sync)
         {
+            var previousFollowed = _activeByWindow.Values
+                .Select(item => new FollowedThreadIdentity(item.HostId, item.ThreadId)).ToHashSet();
             if (followingElement.GetBoolean())
             {
                 _activeByWindow[key] = new ActiveConversation(conversationId, hostId, ++_sequence);
             }
-            else if (_activeByWindow.TryGetValue(key, out var active)
-                && active.ThreadId.Equals(conversationId, StringComparison.OrdinalIgnoreCase))
+            else
             {
                 _activeByWindow.Remove(key);
             }
 
+            RefreshFollowedSnapshot(previousFollowed);
             RecomputeActiveThread();
         }
     }
@@ -662,6 +675,8 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
         var keyPrefix = $"{clientId}\u001f";
         lock (_sync)
         {
+            var previousFollowed = _activeByWindow.Values
+                .Select(item => new FollowedThreadIdentity(item.HostId, item.ThreadId)).ToHashSet();
             foreach (var key in _activeByWindow.Keys
                 .Where(key => key.StartsWith(keyPrefix, StringComparison.Ordinal))
                 .ToArray())
@@ -669,6 +684,7 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
                 _activeByWindow.Remove(key);
             }
 
+            RefreshFollowedSnapshot(previousFollowed);
             RecomputeActiveThread();
         }
     }
@@ -678,6 +694,7 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
         lock (_sync)
         {
             _activeByWindow.Clear();
+            _followedSnapshot = Array.Empty<FollowedThreadIdentity>().ToFrozenSet();
             _activeThreadId = null;
             _lastError = null;
             _isConnected = true;
@@ -692,6 +709,7 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
             var changed = _isConnected || _activeByWindow.Count > 0 || _activeThreadId is not null;
             _isConnected = false;
             _activeByWindow.Clear();
+            _followedSnapshot = Array.Empty<FollowedThreadIdentity>().ToFrozenSet();
             _activeThreadId = null;
             if (!string.IsNullOrWhiteSpace(error))
             {
@@ -717,6 +735,13 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
             _activeThreadId = nextThreadId;
             _version++;
         }
+    }
+
+    private void RefreshFollowedSnapshot(HashSet<FollowedThreadIdentity> previous)
+    {
+        var next = _activeByWindow.Values
+            .Select(item => new FollowedThreadIdentity(item.HostId, item.ThreadId)).ToHashSet();
+        if (!previous.SetEquals(next)) _followedSnapshot = next.ToFrozenSet();
     }
 
     private static async Task<bool> ReadExactlyAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
@@ -766,6 +791,8 @@ internal sealed class CodexIpcActiveThreadMonitor : IDisposable
     private int _disposed;
     private sealed record ActiveConversation(string ThreadId, string HostId, long Sequence);
 }
+
+internal sealed record FollowedThreadIdentity(string HostId, string ThreadId);
 
 /// <summary>
 /// Resolves the active conversation to a rollout file and keeps an incrementally parsed view of it.
@@ -1257,7 +1284,8 @@ internal sealed class TokenLogMonitor : IDisposable
             dedupIgnored,
             fiveHourRateLimit,
             weeklyRateLimit, Model: state?.Model ?? _stateRecord?.Model, TurnStartedUtc: state?.CurrentTurnStartedUtc,
-            SpeedSample: state?.ResponseSpeeds.Sample);
+            SpeedSample: state?.ResponseSpeeds.Sample,
+            RecentSpeedSample: state?.ResponseSpeeds.RecentSample);
         return _lastSnapshot;
     }
 

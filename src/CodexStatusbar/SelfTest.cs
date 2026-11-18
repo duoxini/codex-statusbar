@@ -161,6 +161,9 @@ internal static class SelfTest
         RunTopBarDock();
         foreach (var check in AgentSpeedsTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in AgentHoverTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in TpsHistoryTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in SpeedDisplayTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in TpsHistoryPopupTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in ResponseSpeedsTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in TopBarHeaderTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in DesktopSurfaceClassifierTests.Evaluate()) Check(check.Name, check.Passed, true);
@@ -1460,15 +1463,20 @@ internal static class SelfTest
         Check("previous composer default migrates to the top bar", migrated.Settings.PositionMode,
             OverlayPositionMode.TopBar);
         Check("migration preserves the chosen scale", migrated.Settings.OverlayScalePercent, 110);
-        var selected = OverlaySettings.CreateDefault();
-        selected.PositionMode = OverlayPositionMode.ComposerContextLeft;
-        var reloaded = OverlaySettings.ParseJson(selected.Serialize());
-        Check("tray composer choice survives restart", reloaded.Settings.PositionMode,
-            OverlayPositionMode.ComposerContextLeft);
+        var formerTrayChoice = OverlaySettings.ParseJson(
+            "{\"settingsVersion\":5,\"positionMode\":\"ComposerContextLeft\",\"theme\":\"Dark\",\"overlayScalePercent\":110,"
+            + "\"startWithWindows\":false,\"startupConfigured\":true}");
+        Check("v5 saved composer choice is migrated and persisted", formerTrayChoice.MustPersist
+            && formerTrayChoice.Settings.PositionMode == OverlayPositionMode.TopBar, true);
+        Check("composer migration preserves theme, scale and disabled startup choice",
+            formerTrayChoice.Settings.ThemePreference == OverlayThemePreference.Dark
+            && formerTrayChoice.Settings.OverlayScalePercent == 110
+            && formerTrayChoice.Settings.StartupConfigured && !formerTrayChoice.Settings.StartWithWindows, true);
+        Check("legacy numeric composer mode migrates to the top bar", OverlaySettings.ParseJson(
+            "{\"settingsVersion\":5,\"positionMode\":\"2\"}").Settings.PositionMode, OverlayPositionMode.TopBar);
+        var reloaded = OverlaySettings.ParseJson(formerTrayChoice.Settings.Serialize());
         Check("current settings do not migrate again", reloaded.MustPersist, false);
-        selected.PositionMode = OverlayPositionMode.TopBar;
-        Check("tray top bar choice survives restart", OverlaySettings.ParseJson(selected.Serialize()).Settings.PositionMode,
-            OverlayPositionMode.TopBar);
+        Check("migrated top bar choice survives restart", reloaded.Settings.PositionMode, OverlayPositionMode.TopBar);
         Check("manual position survives migration", OverlaySettings.ParseJson(
             "{\"settingsVersion\":4,\"positionMode\":\"FollowCodex\"}").Settings.PositionMode,
             OverlayPositionMode.FollowCodex);
@@ -1551,21 +1559,60 @@ internal static class SelfTest
             monitor.GetStatus().ThreadId, "01a135d7-local-current");
 
         monitor.ProcessFrame(IpcFollowingFrame("01a135d7-local-current", "local", following: false));
+        Check("unfollowing one local route retains the other followed local conversation",
+            monitor.GetStatus().ThreadId, "01a13a4e-local-previous");
+        monitor.ProcessFrame(IpcFollowingFrame("01a13a4e-local-previous", "local", following: false));
         Check("cancelling the local route falls back to the latest durable route",
             monitor.GetStatus().ThreadId, "01a13025-durable-latest");
 
         monitor.ProcessFrame(IpcFollowingFrame("01a14000-local-next", "local", following: true));
         Check("a newly followed local conversation takes precedence again",
             monitor.GetStatus().ThreadId, "01a14000-local-next");
+
+        using var membershipMonitor = new CodexIpcActiveThreadMonitor();
+        membershipMonitor.ProcessFrame(IpcFollowingFrame("target", "local", following: true, sourceClientId: "client-a"));
+        var firstSnapshot = membershipMonitor.GetFollowedThreads();
+        membershipMonitor.ProcessFrame(IpcFollowingFrame("other", "local", following: true, sourceClientId: "client-a"));
+        var multipleSnapshot = membershipMonitor.GetFollowedThreads();
+        Check("same IPC client retains multiple followed threads for one host",
+            multipleSnapshot.SetEquals(new[]
+            {
+                new FollowedThreadIdentity("local", "target"),
+                new FollowedThreadIdentity("local", "other")
+            }), true);
+        Check("membership changes publish a new followed snapshot",
+            ReferenceEquals(firstSnapshot, multipleSnapshot), false);
+
+        membershipMonitor.ProcessFrame(IpcFollowingFrame("other", "local", following: true, sourceClientId: "client-a"));
+        Check("repeated following true keeps the immutable membership snapshot",
+            ReferenceEquals(multipleSnapshot, membershipMonitor.GetFollowedThreads()), true);
+
+        membershipMonitor.ProcessFrame(IpcFollowingFrame("target", "local", following: false, sourceClientId: "client-a"));
+        var afterUnfollow = membershipMonitor.GetFollowedThreads();
+        Check("unfollowing one thread preserves the other followed thread",
+            afterUnfollow.SetEquals(new[] { new FollowedThreadIdentity("local", "other") }), true);
+
+        membershipMonitor.ProcessFrame(IpcFollowingFrame("survivor", "local", following: true, sourceClientId: "client-b"));
+        membershipMonitor.ProcessFrame(IpcClientDisconnectedFrame("client-a"));
+        Check("client disconnect removes its followed threads and preserves other clients",
+            membershipMonitor.GetFollowedThreads().SetEquals(new[] { new FollowedThreadIdentity("local", "survivor") }), true);
     }
 
-    private static byte[] IpcFollowingFrame(string conversationId, string hostId, bool following)
+    private static byte[] IpcFollowingFrame(string conversationId, string hostId, bool following,
+        string sourceClientId = "codex-statusbar")
     {
-        var json = "{\"type\":\"broadcast\",\"sourceClientId\":\"codex-statusbar\","
+        var json = "{\"type\":\"broadcast\",\"sourceClientId\":\"" + sourceClientId + "\","
             + "\"method\":\"thread-stream-following-changed\",\"params\":{"
             + "\"conversationId\":\"" + conversationId + "\","
             + "\"hostId\":\"" + hostId + "\","
             + "\"following\":" + (following ? "true" : "false") + "}}";
+        return Encoding.UTF8.GetBytes(json);
+    }
+
+    private static byte[] IpcClientDisconnectedFrame(string clientId)
+    {
+        var json = "{\"type\":\"broadcast\",\"method\":\"client-status-changed\",\"params\":{"
+            + "\"clientId\":\"" + clientId + "\",\"status\":\"disconnected\"}}";
         return Encoding.UTF8.GetBytes(json);
     }
 

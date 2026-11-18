@@ -49,43 +49,94 @@ internal static class AgentPopupLayout
 internal sealed class AgentHoverController : IDisposable
 {
     private readonly TokenStripForm _strip;
-    private readonly AgentHoverState _state = new();
+    private readonly AgentHoverState _state = new(), _chartState = new();
+    private readonly TpsHistoryStore _history = new();
     private AgentDetailsForm? _panel;
+    private TpsHistoryPopup? _chart;
+    private string? _chartAgent, _session;
+    private string _chartTitle = "";
+    private Rectangle _chartAnchor;
+    private bool _chartFromDetails;
+    private Rectangle _dismissedRegion;
     internal AgentHoverController(TokenStripForm strip) => _strip = strip;
-    internal void Tick(IntPtr host, IReadOnlyList<AgentThreadSpeed>? agents, OverlayThemePalette palette,
+    internal void Observe(TokenSnapshot snapshot) => _history.Observe(snapshot, DateTime.UtcNow);
+    internal void Tick(IntPtr host, TokenSnapshot? snapshot, OverlayThemePalette palette,
         Rectangle area, uint dpi, int scale)
     {
-        if (!_strip.Visible || agents is not { Count: > 0 } || GetForegroundWindow() != host
-            || (GetAsyncKeyState(0x1B) & 0x8000) != 0
-            || PointerInput.ReadPressedButtons() != PointerButtons.None
-                && (_panel is null || !_panel.Visible || !_panel.Bounds.Contains(Cursor.Position)))
+        if (_session != snapshot?.ThreadId) { Reset(); _session = snapshot?.ThreadId; }
+        if (!_strip.Visible || snapshot is null || GetForegroundWindow() != host)
         { Reset(); return; }
-        var anchor = _strip.ChildAgentScreenBounds();
-        if (anchor.IsEmpty) { Reset(); return; }
         var pointer = Cursor.Position;
-        var overPanel = _panel is { Visible: true } && _panel.Bounds.Contains(pointer);
-        // A small leave grace lets the pointer cross the 4-DIP gap without collapsing the panel.
-        if (!_state.Sample(true, anchor.Contains(pointer), overPanel, Environment.TickCount64))
-        { _panel?.Hide(); return; }
-        var factor = (dpi == 0 ? 96 : dpi) / 96f * scale / 100f;
-        var bounds = AgentPopupLayout.Calculate(anchor, area, agents.Count, factor);
-        if (bounds.IsEmpty) { Reset(); return; }
-        _panel ??= new AgentDetailsForm();
-        _panel.UpdateContent(agents, palette, factor);
-        var outer=AgentDetailsForm.OuterBounds(bounds,factor);
-        if (_panel.Bounds != outer) _panel.Bounds = outer;
-        if (!_panel.Visible)
+        if ((GetAsyncKeyState(0x1B) & 0x8001) != 0)
         {
-            _panel.Show(); // ShowWithoutActivation and WM_MOUSEACTIVATE keep focus in Codex.
-            _panel.RaiseWithoutActivation();
+            _dismissedRegion = _strip.Bounds;
+            if (_panel is { Visible: true }) _dismissedRegion = Rectangle.Union(_dismissedRegion, _panel.Bounds);
+            if (_chart is { Visible: true }) _dismissedRegion = Rectangle.Union(_dismissedRegion, _chart.Bounds);
+            Reset(); return;
         }
+        if (!_dismissedRegion.IsEmpty)
+        {
+            if (_dismissedRegion.Contains(pointer)) return;
+            _dismissedRegion = Rectangle.Empty;
+        }
+        var overChart = _chart is { Visible: true } && _chart.Bounds.Contains(pointer);
+        var overPanel = _panel is { Visible: true } && _panel.Bounds.Contains(pointer);
+        if (PointerInput.ReadPressedButtons() != PointerButtons.None && !overPanel && !overChart)
+        { Reset(); return; }
+        var factor = (dpi == 0 ? 96 : dpi) / 96f * scale / 100f;
+        var agents = snapshot.AgentSpeeds;
+        var anchor = _strip.ChildAgentScreenBounds();
+        var childTps = _strip.ChildTpsScreenBounds();
+        if (agents is { Count: > 0 } && !anchor.IsEmpty &&
+            _state.Sample(true, anchor.Contains(pointer) && !childTps.Contains(pointer), overPanel || overChart && _chartFromDetails, Environment.TickCount64))
+        {
+            var bounds = AgentPopupLayout.Calculate(anchor, area, agents.Count, factor);
+            if (!bounds.IsEmpty)
+            {
+                _panel ??= new AgentDetailsForm();
+                _panel.UpdateContent(agents, palette, factor);
+                var outer = AgentDetailsForm.OuterBounds(bounds, factor);
+                if (_panel.Bounds != outer) _panel.Bounds = outer;
+                if (!_panel.Visible) { _panel.Show(); _panel.RaiseWithoutActivation(); }
+            }
+            else { _state.Reset(); _panel?.Hide(); }
+        }
+        else { _panel?.Hide(); if (agents is not { Count: > 0 }) _state.Reset(); }
+
+        string? target = null;
+        var title = "主代理 TPS";
+        var fromDetails = false;
+        var targetAnchor = _strip.TpsScreenBounds();
+        if (!overChart && targetAnchor.Contains(pointer)) target = snapshot.ThreadId;
+        else if (!overChart && childTps.Contains(pointer) && agents is { Count: > 0 })
+        {
+            var primary = AgentSpeedMonitor.PrimaryIndex(agents);
+            if (primary >= 0) { target = agents[primary].ThreadId; title = agents[primary].Name + " TPS"; targetAnchor = childTps; }
+        }
+        else if (!overChart && _panel is { Visible: true } && _panel.SpeedAt(pointer) is { } hit)
+        { target = hit.Agent.ThreadId; title = hit.Agent.Name + " TPS"; targetAnchor = hit.Bounds; fromDetails = true; }
+        if (target is not null && target != _chartAgent)
+        { _chartState.Reset(); _chart?.Hide(); _chartAgent = target; }
+        if (target is not null) { _chartAnchor = targetAnchor; _chartTitle = title; _chartFromDetails = fromDetails; }
+        if (!_chartState.Sample(true, target is not null, overChart, Environment.TickCount64))
+        { _chart?.Hide(); return; }
+        if (_chartAgent is null) return;
+        var chartBounds = _chartFromDetails && _panel is { Visible: true }
+            ? TpsHistoryPopup.CalculateDetailsBounds(_panel.Bounds, area, factor)
+            : TpsHistoryPopup.CalculateBounds(_chartAnchor, area, factor);
+        if (chartBounds.IsEmpty) { _chartState.Reset(); _chart?.Hide(); return; }
+        _chart ??= new TpsHistoryPopup();
+        var now = DateTime.UtcNow;
+        if (_chart.Bounds != chartBounds) _chart.Bounds = chartBounds;
+        _chart.UpdateContent(_chartTitle, _history.Read(snapshot.ThreadId, _chartAgent, now), palette, factor, now);
+        if (!_chart.Visible) { _chart.Show(); _chart.RaiseWithoutActivation(); }
     }
-    internal void Reset() { _state.Reset(); _panel?.Hide(); }
-    public void Dispose() { Reset(); _panel?.Dispose(); }
+    internal void Reset()
+    { _state.Reset(); _chartState.Reset(); _panel?.Hide(); _chart?.Hide(); _chartAgent = null; }
+    public void Dispose() { Reset(); _panel?.Dispose(); _chart?.Dispose(); }
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 }
-
 // A separate non-owned, non-activating popup. Only this open panel accepts wheel/footer clicks;
 // the strip stays transparent to input. No hooks or cross-process native ownership are used.
 internal sealed class AgentDetailsForm : Form
@@ -97,6 +148,18 @@ internal sealed class AgentDetailsForm : Form
     private bool _surfaceDirty=true;
     private long _ageSecond = -1;
     internal int FirstRow => _first;
+    internal (AgentThreadSpeed Agent, Rectangle Bounds)? SpeedAt(Point screen)
+    {
+        for (var row = 0; row < VisibleRows && _first + row < _agents.Count; row++)
+        {
+            var rateWidth = Math.Min(122 * _factor, CardWidth * .4f);
+            var bounds = Rectangle.Ceiling(new RectangleF(
+                Left + ShadowInset + CardWidth - 16 * _factor - rateWidth,
+                Top + ShadowInset + (42 + row * 56) * _factor, rateWidth, 24 * _factor));
+            if (bounds.Contains(screen)) return (_agents[_first + row], bounds);
+        }
+        return null;
+    }
     internal bool IsNonActivating => (GetWindowLong(Handle,-20) & 0x08000000) != 0;
     internal bool HasNativeOwner => GetWindow(Handle,4) != IntPtr.Zero;
     internal bool AcceptsMouseWithoutActivation()
@@ -151,7 +214,11 @@ internal sealed class AgentDetailsForm : Form
         BackColor = Surface;
         if (reset) _first = 0;
         ScrollRows(0);
-        AccessibleDescription = "最近响应吞吐近似值，非解码速度；已结束行保留历史采样。"+string.Join("; ", agents.Select((a,i) => $"#{i+1} {a.Name} {a.Model} {MetricFormat.FormatTps(a.Tps,a.Held)} tok/s {a.State} measured={a.Sample?.MeasuredUtc:o}"));
+        AccessibleDescription = "最近响应吞吐近似值，非解码速度；已结束行保留历史采样。"+string.Join("; ", agents.Select((a,i) =>
+        {
+            var reading = SpeedDisplay.Agent(a, DateTime.UtcNow);
+            return $"#{i+1} {a.Name} {a.Model} {SpeedDisplay.Text(reading, a.Streaming)} {a.State} measured={reading.MeasuredUtc:o}";
+        }));
         InvalidateSurface();
     }
     internal void ScrollRows(int delta)
@@ -227,22 +294,23 @@ internal sealed class AgentDetailsForm : Form
         for (var row = 0; row < VisibleRows && _first + row < _agents.Count; row++)
         {
             var index = _first + row; var agent = _agents[index]; var y = (40 + row * 56) * _factor;
-            var rateWidth = Math.Min(96 * _factor, width * .35f);
+            var rateWidth = Math.Min(122 * _factor, width * .4f);
+            var reading = SpeedDisplay.Agent(agent, DateTime.UtcNow);
             DesktopAgentAvatar.Draw(g,agent.ThreadId,new(pad+4*_factor,y+14*_factor,20*_factor,20*_factor),
                 _palette.Background.GetBrightness()<=.5f);
             var textX=pad+40*_factor;
             var duplicate=_agents.Count(a=>a.Name==agent.Name)>1;
             Text(agent.Name+(duplicate ? $" #{index+1}" : ""),value,_palette.Value,
                 new(textX,y+2*_factor,width-textX-pad-rateWidth-8*_factor,24*_factor));
-            Text(MetricFormat.FormatTps(agent.Tps,agent.Held)+" tok/s",normal,
-                agent.Tps is null || !agent.Streaming ? _palette.Label : _palette.Value,
+            Text(SpeedDisplay.Text(reading, agent.Streaming),normal,
+                reading.Rate is null || !agent.Streaming ? _palette.Label : _palette.Value,
                 new(width-pad-rateWidth,y+2*_factor,rateWidth,24*_factor),true);
             var state=agent.State.Replace(" · 计时不足", "");
             Text($"{AgentSpeedMonitor.ModelLabel(agent.Model)} · {state}",small,_palette.Label,
-                new(textX,y+26*_factor,width-textX-pad-(agent.Sample is null?0:80*_factor),22*_factor));
-            if(agent.Sample is { } sample)
+                new(textX,y+26*_factor,width-textX-pad-(reading.MeasuredUtc is null?0:80*_factor),22*_factor));
+            if(reading.MeasuredUtc is { } measured)
             {
-                var seconds=Math.Max(0,(DateTime.UtcNow-sample.MeasuredUtc).TotalSeconds);
+                var seconds=Math.Max(0,(DateTime.UtcNow-measured).TotalSeconds);
                 var age=seconds<60?$"{(int)seconds}秒":seconds<3600?$"{(int)(seconds/60)}分":$"{(int)(seconds/3600)}时";
                 Text(age+"前测得",small,_palette.Label,new(width-pad-80*_factor,y+26*_factor,80*_factor,22*_factor),true);
             }

@@ -27,6 +27,7 @@ internal sealed class BoundWindowOverlay : IDisposable
     private DisplayField _presentedSecondary;
     private DisplayField _presentedFields;
     private bool _presentationInitialized;
+    private DateTime _nextSpeedExpiryUtc = DateTime.MaxValue;
     private ComposerDockSnapshot? _lastDock;
     private long _lastDockRevision = -1;
     private OverlayLayoutResult? _lastLayout;
@@ -54,7 +55,7 @@ internal sealed class BoundWindowOverlay : IDisposable
     internal string ThreadId => _threadId;
     internal WindowPlacementStatus Placement => new(_hostHandle.ToInt64(), Visible,
         HasReadyPlacement, _threadId != CloudMetricsMonitor.UnboundThreadId,
-        _lastPlacementReport ?? "initializing");
+        _lastPlacementReport ?? "initializing", _form.CurrentTpsText);
     public bool HasReadyPlacement => _settings.PositionMode == OverlayPositionMode.TopBar
         ? _topBarTracker.HasReference
         : _dockTracker.Latest.HasReference && ComposerDockTracker.IsCoherentUiaSnapshot(_dockTracker.Latest);
@@ -221,7 +222,7 @@ internal sealed class BoundWindowOverlay : IDisposable
             _form.RefreshSurface();
         }
         _form.SyncHostZOrder(_hostHandle, anyCodexForeground);
-        _agentHover.Tick(_hostHandle, _snapshot?.AgentSpeeds, palette,
+        _agentHover.Tick(_hostHandle, _snapshot, palette,
             visibleHost.ToRectangle(), dpi, scale);
         ReportPlacement($"visible: screen={host.WorkingArea}, dpi={dpi}, bounds={layout.WindowBounds}");
     }
@@ -264,7 +265,7 @@ internal sealed class BoundWindowOverlay : IDisposable
         if(_form.CurrentLayout!=topLayout)_form.ApplyLayout(topLayout);
         if(!_form.Visible){_form.Show();_form.RefreshSurface();}
         _form.SyncHostZOrder(_hostHandle,anyCodexForeground);
-        _agentHover.Tick(_hostHandle,_snapshot?.AgentSpeeds,palette,
+        _agentHover.Tick(_hostHandle,_snapshot,palette,
             OverlayLayoutCalculator.ResolveVisibleHost(host).ToRectangle(),host.Dpi,_settings.OverlayScalePercent);
         ReportPlacement($"visible top bar ({_topBarTracker.Diagnostic}): screen={host.WorkingArea}, dpi={host.Dpi}, bounds={topLayout.WindowBounds}; laneWidth={_topBarTracker.ResolvedLaneWidth}; variant={variant}");
     }
@@ -323,6 +324,7 @@ internal sealed class BoundWindowOverlay : IDisposable
                     if (!ReferenceEquals(_snapshot, snapshot))
                     {
                         _snapshot = snapshot;
+                        _agentHover.Observe(snapshot);
                         _debug.Event($"window data: HWND {_hostHandle.ToInt64():X}, thread {_threadId}");
                         _debug.Write(snapshot);
                     }
@@ -369,6 +371,7 @@ internal sealed class BoundWindowOverlay : IDisposable
         var fields = _settings.VisibleFields;
         if (_presentationInitialized
             && ReferenceEquals(snapshot, _presentedSnapshot)
+            && DateTime.UtcNow < _nextSpeedExpiryUtc
             && primary == _presentedPrimary
             && secondary == _presentedSecondary
             && fields == _presentedFields)
@@ -381,6 +384,7 @@ internal sealed class BoundWindowOverlay : IDisposable
                 "正在读取绑定会话…", primary, secondary, fields)
             : OverlayPresentationBuilder.Create(snapshot, primary, secondary, fields);
         _form.SetPresentation(presentation);
+        _nextSpeedExpiryUtc = snapshot is null ? DateTime.MaxValue : SpeedDisplay.NextExpiry(snapshot, DateTime.UtcNow);
         _presentedSnapshot = snapshot;
         _presentedPrimary = primary;
         _presentedSecondary = secondary;

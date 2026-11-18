@@ -94,7 +94,7 @@ internal static class AgentSpeedsTests
             Check("very narrow header retains main and primary child with hover access",
                 layout is not null && multiPresentation.MetricVariants![chosen].Count(m => m.Icon == StripIcon.Speed) == 2);
             Check("same-model speeds are never combined into x2 rate",
-                multiPresentation.MetricVariants![0].Any(m => m.ChildAgent && m.Value.StartsWith("~82 tok/s"))
+                multiPresentation.MetricVariants![0].Any(m => m.ChildAgent && m.Value.StartsWith("最近 ~82 tok/s"))
                 && !multiPresentation.CapsuleText!.Contains("×"));
             var inactiveFirst = multiple.AgentSpeeds!.Select(a => a with { Streaming=a.ThreadId=="b" }).ToArray();
             Check("strip prioritizes a running child without changing list identity/order",

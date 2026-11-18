@@ -33,6 +33,30 @@ internal static class AutoWindowSessionResolverTests
             [alpha, Thread("alpha-copy", alpha.Title!)]);
         Check(checks, "title index marks different IDs with the same name ambiguous",
             !AutoWindowSessionResolver.TryResolveTitle(alpha.Title, ambiguousIndex, out _));
+        var duplicateA = Thread("duplicate-a", "本地会话连接测试") with { HostId = "local" };
+        var duplicateB = Thread("duplicate-b", "本地会话连接测试") with { HostId = "local" };
+        var duplicateRows = new[] { duplicateA, duplicateB };
+        var duplicateIndex = AutoWindowSessionResolver.BuildTitleIndex(duplicateRows);
+        var groupedRows = duplicateRows.GroupBy(candidate => candidate.DisplayName, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => (IReadOnlyList<StateThreadRecord>)group.ToArray(), StringComparer.Ordinal);
+        var followedA = new HashSet<FollowedThreadIdentity> { new("local", duplicateA.Id) };
+        Check(checks, "followed thread resolves duplicate display title",
+            AutoWindowSessionResolver.TryResolveTitle(duplicateA.DisplayName, duplicateIndex, groupedRows, followedA, out var followedMatch)
+            && followedMatch.Id == duplicateA.Id);
+        var bothFollowed = new HashSet<FollowedThreadIdentity>
+        {
+            new("local", duplicateA.Id), new("local", duplicateB.Id)
+        };
+        Check(checks, "two followed threads with duplicate title remain ambiguous",
+            !AutoWindowSessionResolver.TryResolveTitle(duplicateA.DisplayName, duplicateIndex, groupedRows, bothFollowed, out _));
+        Check(checks, "unrelated title is not resolved by followed identity",
+            !AutoWindowSessionResolver.TryResolveTitle("unrelated title", duplicateIndex, groupedRows, followedA, out _));
+        var wrongHost = new HashSet<FollowedThreadIdentity> { new("cloud", duplicateA.Id) };
+        Check(checks, "host mismatch does not resolve duplicate title",
+            !AutoWindowSessionResolver.TryResolveTitle(duplicateA.DisplayName, duplicateIndex, groupedRows, wrongHost, out _));
+        Check(checks, "disconnected empty followed snapshot clears duplicate fallback",
+            !AutoWindowSessionResolver.TryResolveTitle(duplicateA.DisplayName, duplicateIndex, groupedRows,
+                new HashSet<FollowedThreadIdentity>(), out _));
         var renamed = alpha with { Name = "改名后的会话" };
         var renamedIndex = AutoWindowSessionResolver.BuildTitleIndex([renamed, beta]);
         Check(checks, "a rebuilt catalog index invalidates the old name and resolves the new name",

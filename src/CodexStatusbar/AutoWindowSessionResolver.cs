@@ -15,6 +15,9 @@ internal sealed class AutoWindowSessionResolver : IDisposable
     private readonly Task _worker;
     private IReadOnlyList<CodexWindowTarget> _windows = [];
     private IReadOnlyList<StateThreadRecord> _candidateSource = Array.Empty<StateThreadRecord>();
+    private IReadOnlyDictionary<string, IReadOnlyList<StateThreadRecord>> _candidateRowsByTitle =
+        new Dictionary<string, IReadOnlyList<StateThreadRecord>>(StringComparer.Ordinal);
+    private IReadOnlySet<FollowedThreadIdentity>? _followedThreads;
     private IReadOnlyDictionary<string, StateThreadRecord?> _titleIndex =
         new Dictionary<string, StateThreadRecord?>(StringComparer.Ordinal);
     private readonly Dictionary<long, AutomationElement> _documents = new();
@@ -28,7 +31,8 @@ internal sealed class AutoWindowSessionResolver : IDisposable
     /// <summary>Updates the current windows and candidate metadata without performing UIA calls.</summary>
     internal void Refresh(
         IReadOnlyList<CodexWindowTarget> windows,
-        IReadOnlyList<StateThreadRecord> candidates)
+        IReadOnlyList<StateThreadRecord> candidates,
+        IReadOnlySet<FollowedThreadIdentity>? followedThreads = null)
     {
         ArgumentNullException.ThrowIfNull(windows);
         ArgumentNullException.ThrowIfNull(candidates);
@@ -50,18 +54,22 @@ internal sealed class AutoWindowSessionResolver : IDisposable
             // The coordinator publishes immutable catalog snapshots. Reuse the index while that
             // exact snapshot remains current; rebuild only when the catalog reference changes.
             var catalogChanged = !ReferenceEquals(candidates, _candidateSource);
+            var followedChanged = !SetEquals(_followedThreads, followedThreads);
+            _followedThreads = followedThreads;
             if (catalogChanged)
             {
                 _candidateSource = candidates;
                 _titleIndex = BuildTitleIndex(candidates);
+                _candidateRowsByTitle = candidates.GroupBy(candidate => candidate.DisplayName, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => (IReadOnlyList<StateThreadRecord>)group.ToArray(), StringComparer.Ordinal);
             }
 
             // A changed candidate catalog can invalidate an otherwise unchanged title immediately.
-            if (catalogChanged || windowSetChanged)
+            if (catalogChanged || windowSetChanged || followedChanged)
             {
                 _resolved.Clear();
                 foreach (var (hwnd, title) in _titles)
-                    if (!IsUnsupportedDot(hwnd)&&TryResolveTitle(title, _titleIndex, out var thread)) _resolved[hwnd] = thread;
+                    if (!IsUnsupportedDot(hwnd)&&TryResolveTitle(title, _titleIndex, _candidateRowsByTitle, _followedThreads, out var thread)) _resolved[hwnd] = thread;
             }
         }
     }
@@ -86,6 +94,25 @@ internal sealed class AutoWindowSessionResolver : IDisposable
         out StateThreadRecord thread)
     {
         return TryResolveTitle(title, BuildTitleIndex(candidates), out thread);
+    }
+
+    internal static bool TryResolveTitle(
+        string? title,
+        IReadOnlyDictionary<string, StateThreadRecord?> titleIndex,
+        IReadOnlyDictionary<string, IReadOnlyList<StateThreadRecord>>? candidateRowsByTitle,
+        IReadOnlySet<FollowedThreadIdentity>? followedThreads,
+        out StateThreadRecord thread)
+    {
+        if (TryResolveTitle(title, titleIndex, out thread)) return true;
+        thread = null!;
+        if (string.IsNullOrWhiteSpace(title) || followedThreads is null || candidateRowsByTitle is null
+            || !titleIndex.TryGetValue(title, out var match) || match is not null) return false;
+        if (!candidateRowsByTitle.TryGetValue(title, out var rows)) return false;
+        var candidates = rows.Where(candidate => followedThreads.Contains(new(candidate.HostId, candidate.Id)))
+            .DistinctBy(candidate => new FollowedThreadIdentity(candidate.HostId, candidate.Id)).ToArray();
+        if (candidates is not { Length: 1 }) return false;
+        thread = candidates[0];
+        return true;
     }
 
     internal static Dictionary<string, StateThreadRecord?> BuildTitleIndex(
@@ -179,7 +206,7 @@ internal sealed class AutoWindowSessionResolver : IDisposable
                         surface=DesktopSurfaceClassifier.Merge(_surfaces.GetValueOrDefault(hwnd),surface);
                         _surfaces[hwnd]=surface;
                         _resolved.Remove(hwnd); // Title changes never retain a stale binding.
-                        if (!surface.UnsupportedDot&&TryResolveTitle(title, _titleIndex, out var thread)) _resolved[hwnd] = thread;
+                        if (!surface.UnsupportedDot&&TryResolveTitle(title, _titleIndex, _candidateRowsByTitle, _followedThreads, out var thread)) _resolved[hwnd] = thread;
                     }
                 }
                 catch (Exception error) when (IsAutomationFailure(error))
@@ -229,6 +256,9 @@ internal sealed class AutoWindowSessionResolver : IDisposable
 
     private static long WindowHandle(CodexWindowTarget target) => target.HostWindow.Handle.ToInt64();
 
+    private static bool SetEquals(IReadOnlySet<FollowedThreadIdentity>? left, IReadOnlySet<FollowedThreadIdentity>? right) =>
+        left is null ? right is null : right is not null && left.SetEquals(right);
+
     private static bool IsAutomationFailure(Exception error) =>
         error is ElementNotAvailableException or COMException or InvalidOperationException
             or UnauthorizedAccessException or ArgumentException;
@@ -241,6 +271,7 @@ internal sealed class AutoWindowSessionResolver : IDisposable
             _disposed = true;
             _windows = [];
             _candidateSource = Array.Empty<StateThreadRecord>();
+            _candidateRowsByTitle = new Dictionary<string, IReadOnlyList<StateThreadRecord>>(StringComparer.Ordinal);
             _titleIndex = new Dictionary<string, StateThreadRecord?>(StringComparer.Ordinal);
             _documents.Clear();
             _titles.Clear();

@@ -64,7 +64,8 @@ internal sealed class WindowOverlayCoordinator : IDisposable
         _bindings.Unbind(hwnd);
     }
 
-    internal void Tick(IReadOnlyList<CodexWindowTarget> windows, bool hidden, OverlayThemePalette palette)
+    internal void Tick(IReadOnlyList<CodexWindowTarget> windows, bool hidden, OverlayThemePalette palette,
+        IReadOnlySet<FollowedThreadIdentity>? followedThreads = null)
     {
         if (windows.Count > 0)
         {
@@ -73,7 +74,7 @@ internal sealed class WindowOverlayCoordinator : IDisposable
                 && _automatic.Resolve(window.HostWindow.Handle.ToInt64()) is null);
             RefreshCatalog(missingTitle);
         }
-        _automatic.Refresh(windows, Volatile.Read(ref _candidates));
+        _automatic.Refresh(windows, Volatile.Read(ref _candidates), followedThreads);
         foreach (var (hwnd, pid) in _processIds.ToArray())
         {
             if (!CodexWindowLocator.IsLiveCodexWindow(hwnd, pid)) Unbind(hwnd);

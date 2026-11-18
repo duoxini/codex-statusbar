@@ -4,17 +4,28 @@ namespace CodexStatusbar;
 
 internal sealed partial class TokenStripForm
 {
+    // Report the actual fitted speed cell, including the case where a narrow layout hides it.
+    internal string? CurrentTpsText => _presentation.MetricVariants is { Count: > 0 } variants
+        ? variants[Math.Clamp(_capsuleVariantIndex, 0, variants.Count - 1)]
+            .FirstOrDefault(m => m.Icon == StripIcon.Speed && !m.ChildAgent)?.Value : null;
     private int _childAnchorVersion = -1;
     private Rectangle _childAnchor;
+    private int _speedAnchorVersion = -1;
+    private Rectangle _speedAnchor;
     // Same font metrics and gap policy as DrawMetricLine, including the current responsive variant.
-    internal Rectangle ChildAgentScreenBounds()
+    internal Rectangle ChildAgentScreenBounds() => MetricScreenBounds(false);
+    internal Rectangle TpsScreenBounds() => MetricScreenBounds(true);
+    internal Rectangle ChildTpsScreenBounds() => MetricScreenBounds(true, true);
+    private Rectangle MetricScreenBounds(bool speed, bool childSpeed = false)
     {
         if (CurrentLayout is null || _presentation.MetricVariants is not { Count: > 0 } variants)
             return Rectangle.Empty;
-        if (_childAnchorVersion == _presentationVersion)
+        if (!speed && _childAnchorVersion == _presentationVersion)
             return _childAnchor.IsEmpty ? Rectangle.Empty : new Rectangle(Left+_childAnchor.X,Top+_childAnchor.Y,_childAnchor.Width,_childAnchor.Height);
-        _childAnchorVersion = _presentationVersion;
-        _childAnchor = Rectangle.Empty;
+        if (speed && !childSpeed && _speedAnchorVersion == _presentationVersion)
+            return _speedAnchor.IsEmpty ? Rectangle.Empty : new Rectangle(Left+_speedAnchor.X,Top+_speedAnchor.Y,_speedAnchor.Width,_speedAnchor.Height);
+        if (!speed) { _childAnchorVersion = _presentationVersion; _childAnchor = Rectangle.Empty; }
+        else if (!childSpeed) { _speedAnchorVersion = _presentationVersion; _speedAnchor = Rectangle.Empty; }
         var items = variants[Math.Clamp(_capsuleVariantIndex, 0, variants.Count - 1)];
         using var bitmap = new Bitmap(1, 1);
         bitmap.SetResolution(EffectiveDpi, EffectiveDpi);
@@ -31,11 +42,16 @@ internal sealed partial class TokenStripForm
         var x = bounds.Left + padding;
         for (var i = 0; i < items.Count; i++)
         {
-            if (items[i].ChildAgent)
+            if (speed ? items[i].Icon == StripIcon.Speed && items[i].ChildAgent == childSpeed : items[i].ChildAgent)
             {
-                var local = Rectangle.Intersect(bounds, Rectangle.FromLTRB((int)Math.Floor(x), bounds.Top,
-                    (int)Math.Ceiling(x + widths[i]), bounds.Bottom));
-                _childAnchor = local;
+                var start = speed ? x + MetricIconAdvance(items[i], factor) + MeasureWidth(graphics, items[i].Label, font) + MetricLabelGap(items[i], factor) : x;
+                var end = x + widths[i];
+                if (childSpeed && items[i].Value.IndexOf("  +", StringComparison.Ordinal) is var suffix && suffix >= 0)
+                    end = start + MeasureWidth(graphics, items[i].Value[..suffix], valueFont);
+                var local = Rectangle.Intersect(bounds, Rectangle.FromLTRB((int)Math.Floor(start), bounds.Top,
+                    (int)Math.Ceiling(end), bounds.Bottom));
+                if (!speed) _childAnchor = local;
+                else if (!childSpeed) _speedAnchor = local;
                 return new Rectangle(Left + local.X, Top + local.Y, local.Width, local.Height);
             }
             x += widths[i] + gap;

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace CodexStatusbar;
 
 internal sealed record WindowPlacementStatus(long Hwnd, bool Visible, bool GeometryReady,
-    bool ConversationBound, string Reason);
+    bool ConversationBound, string Reason, string? TpsText = null);
 
 internal sealed record RuntimeStatus(int Schema, int ProcessId, DateTime ProcessStartedUtc,
     string ExecutablePath, string Version, DateTime UpdatedUtc, string State,

@@ -85,6 +85,7 @@ internal static class ProbeRunner
 
         if (args.Count >= 3 && args[0].Equals("--agent-speed-probe", StringComparison.OrdinalIgnoreCase))
         {
+            if (args.Count >= 4) PrepareWindowProbeDpiAwareness();
             using var monitor = new TokenLogMonitor(sessionRoot)
             { PinActiveSession = true, IsForcedPin = true, PreferredThreadId = args[1] };
             var agents = new AgentSpeedMonitor(sessionRoot);
@@ -92,7 +93,22 @@ internal static class ProbeRunner
             var result = snapshot is null ? null : agents.Apply(snapshot);
             WriteJson(args[2], new { ThreadId = result?.ThreadId, MainModel = result?.Model,
                 MainTps = result?.Tps, result?.TurnId, result?.TurnStartedUtc, result?.LogPath, result?.RolloutOffset,
-                result?.SpeedSample, ChildAgents = result?.AgentSpeeds });
+                result?.SpeedSample, result?.RecentSpeedSample,
+                MainDisplay = result is null ? null : SpeedDisplay.ForMain(result, DateTime.UtcNow),
+                MainText = result is null ? null : SpeedDisplay.Text(SpeedDisplay.ForMain(result, DateTime.UtcNow), result.Streaming),
+                ChildAgents = result?.AgentSpeeds });
+            // Optional read-only render of the real measured sample; no UI input or fake points.
+            if (result is not null && args.Count >= 4)
+            {
+                Directory.CreateDirectory(args[3]);
+                var now = DateTime.UtcNow;
+                var history = new TpsHistoryStore(); history.Observe(result, now);
+                using var popup = new TpsHistoryPopup { Bounds = new Rectangle(0, 0, 380, 260) };
+                popup.UpdateContent("主代理 TPS", history.Read(result.ThreadId, result.ThreadId, now),
+                    OverlayThemePalette.For(OverlayThemeKind.Light), 1, now);
+                using var bitmap = popup.RenderPreview();
+                bitmap.Save(Path.Combine(args[3], "main-real-sample.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
             LastExitCode = result is null ? 1 : 0;
             return true;
         }
@@ -106,15 +122,19 @@ internal static class ProbeRunner
             var candidates = StateDatabase.TryReadRecentThreads(
                 StateDatabase.ResolvePathForSessionsRoot(sessionRoot), int.MaxValue)
                 .Concat(CloudSessionCatalog.Load()).ToArray();
+            using var routeMonitor = new CodexIpcActiveThreadMonitor();
+            routeMonitor.Start();
             using var resolver = new AutoWindowSessionResolver();
-            resolver.Refresh(windows, candidates);
+            resolver.Refresh(windows, candidates, routeMonitor.GetFollowedThreads());
             Thread.Sleep(2000);
+            resolver.Refresh(windows, candidates, routeMonitor.GetFollowedThreads());
             WriteJson(args[1], windows.Select(window => new
             {
                 Hwnd = window.HostWindow.Handle.ToInt64(),
                 window.HostWindow.WindowBounds, window.HostWindow.WorkingArea, window.HostWindow.Dpi,
                 Title = resolver.ReadTitle(window.HostWindow.Handle.ToInt64()),
                 Surface = resolver.ReadSurface(window.HostWindow.Handle.ToInt64()),
+                FollowedThreads = routeMonitor.GetFollowedThreads(),
                 Thread = resolver.Resolve(window.HostWindow.Handle.ToInt64())
             }).ToArray());
             LastExitCode = windows.Count > 0 && windows.All(window =>
@@ -174,6 +194,22 @@ internal static class ProbeRunner
             PrepareWindowProbeDpiAwareness();
             Application.EnableVisualStyles();
             LastExitCode = AgentHoverTests.Render(args[1]);
+            return true;
+        }
+
+        if (args.Count >= 1 && args[0].Equals("--tps-hover-interaction", StringComparison.OrdinalIgnoreCase))
+        {
+            PrepareWindowProbeDpiAwareness();
+            Application.EnableVisualStyles();
+            Application.Run(new TpsHoverInteractionProbe());
+            return true;
+        }
+
+        if (args.Count >= 2 && args[0].Equals("--render-tps-history", StringComparison.OrdinalIgnoreCase))
+        {
+            PrepareWindowProbeDpiAwareness();
+            Application.EnableVisualStyles();
+            LastExitCode = TpsHistoryPopupTests.Render(args[1]);
             return true;
         }
 

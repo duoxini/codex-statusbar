@@ -24,11 +24,12 @@ internal sealed class ResponseSpeedTracker
     public bool SawModernUsage { get; private set; }
     public string? RootTurnId { get; private set; }
     public LocalSpeedSample? Sample { get; private set; }
+    public LocalSpeedSample? RecentSample { get; private set; }
     public bool Held => Sample is not null && (_activity || Sample.TimingBasis == "response-output-span");
 
     public void Reset()
     {
-        Sample=null;RootTurnId=null;SawModernUsage=false;_turn=_model=null;_seen.Clear();
+        Sample=null;RecentSample=null;RootTurnId=null;SawModernUsage=false;_turn=_model=null;_seen.Clear();
         ClearWindow(false,0);_activity=false;
     }
     private void ClearWindow(bool boundary,long at)
@@ -43,7 +44,7 @@ internal sealed class ResponseSpeedTracker
         var time=DateTimeOffset.TryParse(S(root,"timestamp"),out var parsed)?parsed:(DateTimeOffset?)null;
         if(model is not null)
         {
-            if(_model is not null&&_model!=model){Sample=null;ClearWindow(false,0);}
+            if(_model is not null&&_model!=model){Sample=null;RecentSample=null;ClearWindow(false,0);}
             _model=model;
         }
         if(kind=="event_msg"&&type=="task_started")
@@ -116,6 +117,7 @@ internal sealed class ResponseSpeedTracker
                 &&(Sample is null||time.Value.UtcDateTime>=Sample.MeasuredUtc))
             {
                 Sample=new(id,_turn,RootTurnId,model,output,elapsed,time.Value.UtcDateTime,"response-output-span");
+                RecentSample=Sample;
                 _activity=false;
             }
             else if(Sample is not null)_activity=true;

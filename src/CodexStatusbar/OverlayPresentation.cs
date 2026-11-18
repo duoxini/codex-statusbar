@@ -213,19 +213,20 @@ internal static class OverlayPresentationBuilder
     internal static IReadOnlyList<IReadOnlyList<StripMetric>> BuildMetricVariants(TokenSnapshot snapshot)
     {
         var cloud = snapshot.Source == "cloud-ipc";
-        var rate = cloud ? snapshot.ProseTps : snapshot.Tps;
+        var reading = SpeedDisplay.ForMain(snapshot, DateTime.UtcNow);
+        var rate = reading.Rate;
         var active = snapshot.Streaming || snapshot.TpsState == "generating";
-        var sampling = !cloud && active && rate is null;
         var mainLabel = "主 " + AgentSpeedMonitor.ModelLabel(snapshot.Model);
         var speed = new StripMetric(StripIcon.Speed, cloud ? "主正文 TPS" : mainLabel,
-            sampling ? "采样中" : MetricFormat.FormatTps(rate, !cloud && snapshot.TpsHeld) + " tok/s", rate is not null);
+            SpeedDisplay.Text(reading, active), rate is not null);
         var agents = snapshot.AgentSpeeds ?? [];
         var primaryIndex = AgentSpeedMonitor.PrimaryIndex(agents);
         var primary = primaryIndex < 0 ? null : agents[primaryIndex];
+        var childReading = primary is null ? null : SpeedDisplay.Agent(primary, DateTime.UtcNow);
         var more = agents.Count > 1 ? $"  +{agents.Count - 1} ▾" : "";
         var childSpeeds = primary is null ? Array.Empty<StripMetric>() : new[] { new StripMetric(StripIcon.Speed,
             "子 " + AgentSpeedMonitor.ModelLabel(primary.Model) + (agents.Count > 1 ? $" #{primaryIndex + 1}" : ""),
-            MetricFormat.FormatTps(primary.Tps, primary.Held) + " tok/s" + more, primary.Tps is not null,
+            SpeedDisplay.Text(childReading!, primary.Streaming) + more, childReading!.Rate is not null,
             ChildAgent: true) };
         var idleChildren = agents.Count>0 && !agents.Any(a=>a.Streaming);
         if(idleChildren)
@@ -267,7 +268,7 @@ internal static class OverlayPresentationBuilder
             Label = metric.Icon == StripIcon.Clock ? "5h" : "周"
         }).ToArray();
         var denseSpeed = speed with { Label = cloud ? "主正文" : "主",
-            Value = sampling ? "采样中" : MetricFormat.FormatTps(rate, !cloud && snapshot.TpsHeld) + "/s", Condensed = true };
+            Value = SpeedDisplay.Text(reading, active, condensed: true), Condensed = true };
         var denseTotal = total with { Label = "总", Condensed = true };
         var denseCache = compactCache with { Label = "", Condensed = true };
         var denseContext = compactContext with { Label = "", Condensed = true };
@@ -284,7 +285,7 @@ internal static class OverlayPresentationBuilder
         {
             variants.Add(new[] { denseSpeed }.Concat(denseChildren).Concat(denseQuotas).ToArray());
             var smallChildren = new[] { new StripMetric(StripIcon.Speed, "子" + (agents.Count > 1 ? (primaryIndex + 1).ToString() : ""),
-                MetricFormat.FormatTps(primary!.Tps, primary.Held) + "/s" + more, primary.Tps is not null,
+                SpeedDisplay.Text(childReading!, primary!.Streaming, condensed: true) + more, childReading!.Rate is not null,
                 Condensed: true, ShowIcon: false, ChildAgent: true) };
             if(idleChildren)smallChildren=denseChildren.Select(m=>m with{Label="子",ShowIcon=false,AvatarThreadIds=null}).ToArray();
             var narrowSpeeds = new[] { denseSpeed with { ShowIcon = false } }.Concat(smallChildren).ToArray();
@@ -388,8 +389,7 @@ internal static class OverlayPresentationBuilder
 
     /// <summary>TPS cell used by the expanded panel and the tray menu: e.g. "243 tok/s", "-- tok/s".</summary>
     private static string FormatTpsValue(TokenSnapshot snapshot) =>
-        MetricFormat.FormatTps(snapshot.Source == "cloud-ipc" ? snapshot.ProseTps : snapshot.Tps,
-            snapshot.Source != "cloud-ipc" && snapshot.TpsHeld) + " tok/s";
+        SpeedDisplay.Text(SpeedDisplay.ForMain(snapshot, DateTime.UtcNow), snapshot.Streaming || snapshot.TpsState == "generating");
 
     private static string FormatQuotaCompact(
         RolloutStreamState.RateLimitSnapshot? snapshot) =>

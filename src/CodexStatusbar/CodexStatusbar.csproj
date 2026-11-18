@@ -8,9 +8,9 @@
     <AssemblyName>CodexStatusbar</AssemblyName>
     <RootNamespace>CodexStatusbar</RootNamespace>
     <ApplicationIcon>Assets\CodexStatusbar.ico</ApplicationIcon>
-    <Version>1.0.17</Version>
-    <AssemblyVersion>1.0.17.0</AssemblyVersion>
-    <FileVersion>1.0.17.0</FileVersion>
+    <Version>1.0.19</Version>
+    <AssemblyVersion>1.0.19.0</AssemblyVersion>
+    <FileVersion>1.0.19.0</FileVersion>
     <Product>CodexStatusbar</Product>
     <Copyright>MIT licensed</Copyright>
     <!--

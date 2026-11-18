@@ -79,6 +79,43 @@ internal static class TopBarHeaderTests
             var matchingBrowserTitle = split.Append(N(6,"Text","Current chat","",1050,54,200,20)).ToArray();
             Check($"browser tab title cannot impersonate the identically named chat ({dpi})",
                 TopBarDockTracker.SelectHeader(host,new(matchingBrowserTitle,"Current chat",true,"")).Lane == chosen.Lane);
+            // A scrolled transcript reports unclipped text overlapping the accessible top bar.
+            // With the browser panel closed, that text moves right of the title and used to
+            // consume the lane. The chat toolbar is a separate branch from the transcript.
+            TopBarFrame CapturedLayout(bool browserOpen)
+            {
+                var toolbarRight = browserOpen ? 1380 : 2000;
+                var transcriptX = browserOpen ? 350 : 840;
+                return new([
+                    split[0],
+                    N(0,"Group","","",200,44,1848,52),
+                    N(1,"ToolBar","","",208,44,toolbarRight-208,52),
+                    N(2,"Button","Current chat","radix-title",216,56,251,28),
+                    N(2,"Button","Share","",toolbarRight-63,56,29,28),
+                    N(2,"Button","Pin summary panel","",toolbarRight-29,56,29,28),
+                    N(1,browserOpen?"TabItem":"Button",browserOpen?"New tab":"Show tabs",
+                        browserOpen?"browser-tab":"",toolbarRight+12,53,browserOpen?239:28,33),
+                    N(0,"Group","","",transcriptX,65,400,47),
+                    N(7,"Text","Transcript","",transcriptX,67,400,42),
+                    N(7,"Text","Current chat","",transcriptX,69,220,20)
+                ],"Current chat",true,"");
+            }
+            var closedFrame = CapturedLayout(browserOpen: false);
+            var openFrame = CapturedLayout(browserOpen: true);
+            var closedBrowser = TopBarDockTracker.SelectHeader(host,closedFrame);
+            var openBrowser = TopBarDockTracker.SelectHeader(host,openFrame);
+            Check($"scrolled transcript cannot narrow the closed browser toolbar ({dpi})",
+                closedBrowser.HeaderNode == 2 && openBrowser.HeaderNode == 2
+                && closedBrowser.Lane.Right == closedFrame.Nodes[4].Bounds.Left - ManualAttachmentRules.DipToPixels(8,dpi)
+                && openBrowser.Lane.Right == openFrame.Nodes[4].Bounds.Left - ManualAttachmentRules.DipToPixels(8,dpi));
+            Check($"cached toolbar excludes transcript and preserves the chat pane boundary ({dpi})",
+                TopBarDockTracker.FindCacheRoot(host,closedFrame,closedBrowser) == 2
+                && TopBarDockTracker.FindCacheRoot(host,openFrame,openBrowser) == 2);
+            double[] browserWidths = [1020,760,350];
+            var expanded = TopBarDockTracker.CalculateLayout(host,closedBrowser.Lane,browserWidths,100,out var expandedVariant);
+            var collapsed = TopBarDockTracker.CalculateLayout(host,openBrowser.Lane,browserWidths,100,out var collapsedVariant);
+            Check($"same metrics expand when the browser panel gives the chat more room ({dpi})",
+                expanded is not null && expandedVariant == 0 && collapsed is not null && collapsedVariant == 1);
             var full = split.Take(5).ToArray();
             full[1] = full[1] with { Bounds=R(0,44,2048,52) };
             full[3] = full[3] with { Bounds=R(1976,56,28,28) };

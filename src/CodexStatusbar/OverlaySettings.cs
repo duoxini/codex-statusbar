@@ -45,9 +45,7 @@ internal enum OverlayPositionMode
     TopBar = 3,
 
     /// <summary>
-    /// Docked inside the Codex composer toolbar, immediately left of the official Context-usage
-    /// indicator. The reference comes from UI Automation, so the strip follows the control rather
-    /// than a remembered coordinate. Available through the tray toggle.
+    /// Legacy value retained for parsing settings from releases with composer docking.
     /// </summary>
     ComposerContextLeft = 2,
 
@@ -182,7 +180,7 @@ internal sealed class OverlaySettings
         public double? OffsetYDip { get; set; }
     }
 
-    public const int CurrentSettingsVersion = 5;
+    public const int CurrentSettingsVersion = 6;
 
     /// <summary>
     /// The gap between the strip's right edge and the Context indicator's left edge, in DIP. The
@@ -342,24 +340,19 @@ internal sealed class OverlaySettings
             settings.StartWithWindows = persisted.StartWithWindows ?? false;
             settings.StartupConfigured = persisted.StartupConfigured ?? false;
 
-            // Migration. A v2 file always wrote `positionMode`, and v2's default was FollowCodex, so
-            // an explicit choice of FollowCodex is indistinguishable from never having touched it.
-            // v3's default is docking, so a v2 file still on the old default is upgraded; an
-            // explicitly chosen FixedScreen is preserved. The saved anchor + offset are kept either
-            // way, so selecting the manual mode later restores exactly the previous position.
+            // The old v2 default and the retired composer mode both migrate to the header.
+            // Explicit manual and fixed positions from newer settings keep their coordinates.
             var parsedMode = ParsePositionMode(persisted.PositionMode);
-            settings.PositionMode = version < 3 && parsedMode == OverlayPositionMode.FollowCodex
-                ? OverlayPositionMode.ComposerContextLeft
+            settings.PositionMode = parsedMode == OverlayPositionMode.ComposerContextLeft
+                || version < 3 && parsedMode == OverlayPositionMode.FollowCodex
+                ? OverlayPositionMode.TopBar
                 : parsedMode;
-            // Move the previous composer default to the persistent header once. An explicit
-            // composer choice saved by this version survives every subsequent launch.
-            if (version < 5 && settings.PositionMode == OverlayPositionMode.ComposerContextLeft)
-                settings.PositionMode = OverlayPositionMode.TopBar;
 
             // Anything older than the current version gets rewritten once so the file on disk always
             // shows the current schema (including the new default anchor, which must not be
             // re-derived every launch).
-            return new OverlaySettingsLoadResult(settings, version < CurrentSettingsVersion);
+            return new OverlaySettingsLoadResult(settings, version < CurrentSettingsVersion
+                || version == CurrentSettingsVersion && parsedMode == OverlayPositionMode.ComposerContextLeft);
         }
         catch (JsonException)
         {
@@ -421,8 +414,7 @@ internal sealed class OverlaySettings
 
     public static string PositionModeName(OverlayPositionMode mode) => mode switch
     {
-        OverlayPositionMode.TopBar => "TopBar",
-        OverlayPositionMode.ComposerContextLeft => "ComposerContextLeft",
+        OverlayPositionMode.TopBar or OverlayPositionMode.ComposerContextLeft => "TopBar",
         OverlayPositionMode.FixedScreen => "FixedScreen",
         _ => "FollowCodex"
     };

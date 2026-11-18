@@ -197,7 +197,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         // the strip attached to it" without opening the debug log.
         _statusCodexItem = new ToolStripMenuItem("Codex：检测中…") { Enabled = false };
         _statusBarItem = new ToolStripMenuItem("状态条：启动中…") { Enabled = false };
-        var statusMenu = new ToolStripMenuItem("运行状态");
+        var statusMenu = new ToolStripMenuItem("运行状态") { Tag = TrayMenuStyle.Icon.Status };
         statusMenu.DropDownItems.Add(_statusCodexItem);
         statusMenu.DropDownItems.Add(_statusBarItem);
         menu.Items.Add(statusMenu);
@@ -215,8 +215,6 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
 
             _pinSessionMenuItem.Text = _pinSessionMenuItem.Checked ? "已锁定当前会话" : "锁定当前会话";
         };
-        menu.Items.Add(new ToolStripSeparator());
-
         _adjustManualMenuItem = new ToolStripMenuItem("Adjust Position  ·  调整位置");
         _adjustManualMenuItem.Click += (_, _) => BeginManualEditing();
         _saveManualMenuItem = new ToolStripMenuItem("Lock Position  ·  锁定位置") { Visible = false };
@@ -259,10 +257,6 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         var positionModeMenu = new ToolStripMenuItem("Position  ·  定位");
         AddPositionModeMenu(
             positionModeMenu,
-            "Dock left of Context  ·  停靠到 Context 左侧",
-            OverlayPositionMode.ComposerContextLeft);
-        AddPositionModeMenu(
-            positionModeMenu,
             "Manual position  ·  手动位置",
             OverlayPositionMode.FollowCodex);
         AddPositionModeMenu(
@@ -270,31 +264,13 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             "Fixed on Screen  ·  固定屏幕位置",
             OverlayPositionMode.FixedScreen);
 
-        var themeMenu = new ToolStripMenuItem("主题");
+        var themeMenu = new ToolStripMenuItem("主题") { Tag = TrayMenuStyle.Icon.Color };
         AddThemeMenu(themeMenu, "自动", OverlayThemePreference.Auto);
         AddThemeMenu(themeMenu, "深色文字", OverlayThemePreference.Dark);
         AddThemeMenu(themeMenu, "浅色文字", OverlayThemePreference.Light);
-        var appearanceMenu = new ToolStripMenuItem("外观");
+        var appearanceMenu = new ToolStripMenuItem("外观") { Tag = TrayMenuStyle.Icon.Settings };
         appearanceMenu.DropDownItems.Add(themeMenu);
         menu.Items.Add(appearanceMenu);
-
-        var composerDisplayItem = new ToolStripMenuItem("在输入框内显示")
-        {
-            CheckOnClick = true,
-            Checked = _settings.PositionMode == OverlayPositionMode.ComposerContextLeft,
-            ToolTipText = "勾选：输入框底栏；取消勾选：顶部标签栏（推荐）"
-        };
-        composerDisplayItem.CheckedChanged += (_, _) =>
-        {
-            _settings.PositionMode = composerDisplayItem.Checked
-                ? OverlayPositionMode.ComposerContextLeft : OverlayPositionMode.TopBar;
-            _settings.Save(_settingsPath);
-            _dockTracker.Enabled = !string.IsNullOrWhiteSpace(_forcedThreadId) && composerDisplayItem.Checked;
-            _dockTracker.RequestResync();
-            _debug.Event($"display position: {_settings.PositionMode}");
-            Tick();
-        };
-        menu.Items.Add(composerDisplayItem);
 
         _transparencyMenuItem = new ToolStripMenuItem("透明背景") { CheckOnClick = true };
         _transparencyMenuItem.Checked = _settings.TransparentBackground;
@@ -317,15 +293,11 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _settings.Save(_settingsPath);
             _form.SetTextShadow(_settings.TextShadow);
         };
-        menu.Items.Add(new ToolStripSeparator());
-
         _traditionalMenuItem = new ToolStripMenuItem("传统定位");
         AddAnchorMenu(_traditionalMenuItem, "标题栏右上", AnchorMode.TitleBarTopRight);
         AddAnchorMenu(_traditionalMenuItem, "自动吸附", AnchorMode.Auto);
         AddAnchorMenu(_traditionalMenuItem, "窗口内右上", AnchorMode.InsideTopRight);
         AddAnchorMenu(_traditionalMenuItem, "窗口内右下", AnchorMode.InsideBottomRight);
-        menu.Items.Add(new ToolStripSeparator());
-
         var collapsedFieldsMenu = new ToolStripMenuItem("收起时显示");
         var primaryMenu = new ToolStripMenuItem("左侧指标");
         var secondaryMenu = new ToolStripMenuItem("右侧指标");
@@ -337,7 +309,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         }
         collapsedFieldsMenu.DropDownItems.Add(primaryMenu);
         collapsedFieldsMenu.DropDownItems.Add(secondaryMenu);
-        var contentMenu = new ToolStripMenuItem("显示内容");
+        var contentMenu = new ToolStripMenuItem("显示内容") { Tag = TrayMenuStyle.Icon.List };
         contentMenu.DropDownItems.Add(collapsedFieldsMenu);
         menu.Items.Add(contentMenu);
 
@@ -352,7 +324,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         _detailMenuItem = new ToolStripMenuItem("详情面板  ·  展开 / 收起");
         _detailMenuItem.Click += (_, _) => ToggleDetailPanel();
 
-        _visibilityMenuItem = new ToolStripMenuItem("暂时隐藏");
+        _visibilityMenuItem = new ToolStripMenuItem("暂时隐藏") { Tag = TrayMenuStyle.Icon.Hide };
         _visibilityMenuItem.Click += (_, _) =>
         {
             if (_manualAttachment.IsEditing)
@@ -361,6 +333,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             }
             _manuallyHidden = !_manuallyHidden;
             _visibilityMenuItem.Text = _manuallyHidden ? "恢复显示" : "暂时隐藏";
+            _visibilityMenuItem.Tag = _manuallyHidden ? TrayMenuStyle.Icon.Show : TrayMenuStyle.Icon.Hide;
             if (_manuallyHidden)
             {
                 CollapseAndHide();
@@ -372,10 +345,10 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         };
         menu.Items.Add(_visibilityMenuItem);
 
-        // Lifecycle controls. "Start with Windows" is a toggle onto HKCU\...\Run — no elevation, and
-// the state shown is the registry's, not an intention.
+        // Read the current startup state again each time the tray menu opens.
         _startWithWindowsItem = new ToolStripMenuItem("开机启动")
         {
+            Tag = TrayMenuStyle.Icon.Power,
             CheckOnClick = true,
             Checked = _startupRegistryEnabled
         };
@@ -392,21 +365,16 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         var attachNowItem = new ToolStripMenuItem("Start / Attach now  ·  立即检测并附着");
         attachNowItem.Click += (_, _) => AttachNow();
 
-        var restartItem = new ToolStripMenuItem("重启状态条");
+        var restartItem = new ToolStripMenuItem("重启状态条") { Tag = TrayMenuStyle.Icon.Refresh };
         restartItem.Click += (_, _) => RestartOverlay();
         menu.Items.Add(restartItem);
         menu.Items.Add(new ToolStripSeparator());
 
-        var exitItem = new ToolStripMenuItem("退出");
+        var exitItem = new ToolStripMenuItem("退出") { Tag = TrayMenuStyle.Icon.Close };
         exitItem.Click += (_, _) => ExitOverlay();
         menu.Items.Add(exitItem);
 
-        // Collapse separators left by removal of legacy positioning controls.
-        for (var i = menu.Items.Count - 1; i >= 0; i--)
-            if (menu.Items[i] is ToolStripSeparator && (i == 0
-                || i == menu.Items.Count - 1 || menu.Items[i - 1] is ToolStripSeparator))
-                menu.Items.RemoveAt(i);
-
+        new TrayMenuStyle(() => _autoThemePalette).Apply(menu);
         _trayIcon = new NotifyIcon
         {
             Icon = TrayIconResources.Create(),
@@ -1407,7 +1375,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _dockTracker.Enabled = false;
             _knownWindows = [];
             _foregroundCapture.Watch(0);
-            _windowOverlays.Tick(_knownWindows, true, OverlayThemePalette.For(_effectiveTheme));
+            _windowOverlays.Tick(_knownWindows, true, OverlayThemePalette.For(_effectiveTheme), _routeMonitor.GetFollowedThreads());
             return;
         }
 
@@ -1415,7 +1383,7 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
         _foregroundCapture.Watch(_watcher.Current.ProcessId);
         var automaticWindows = string.IsNullOrWhiteSpace(_forcedThreadId);
         _windowOverlays.Tick(automaticWindows ? _knownWindows : [], _manuallyHidden,
-            OverlayThemePalette.For(_effectiveTheme));
+            OverlayThemePalette.For(_effectiveTheme), _routeMonitor.GetFollowedThreads());
         _dockTracker.Enabled = !automaticWindows
             && _settings.PositionMode == OverlayPositionMode.ComposerContextLeft;
 
@@ -2704,7 +2672,9 @@ internal sealed class OverlayContext : ApplicationContext, IFastPathTarget
             _hostSampler.Dispose();
             _trayIcon.Visible = false;
             var trayImage = _trayIcon.Icon;
+            var trayMenu = _trayIcon.ContextMenuStrip;
             _trayIcon.Dispose();
+            trayMenu?.Dispose();
             trayImage?.Dispose();
             _hotkey.Dispose();
             _watcher.Dispose();

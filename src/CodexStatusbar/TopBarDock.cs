@@ -155,8 +155,9 @@ internal sealed class TopBarDockTracker
         if(selection.HeaderNode<0 || selection.Lane.IsEmpty)return -1;
         var nodes=frame.Nodes;var scope=selection.HeaderNode;
         // The shared top row can contain both the chat toolbar and a sibling browser-tab row.
-        // Cache that common band rather than dropping obstacles outside the nearest chat toolbar.
-        for(int parent=nodes[scope].Parent,remaining=nodes.Count;parent>=0&&parent<nodes.Count&&remaining-->0;parent=nodes[parent].Parent)
+        // The semantic toolbar bounds its own lane. The geometric fallback needs the shared band.
+        for(int parent=nodes[scope].Kind=="ToolBar"?-1:nodes[scope].Parent,remaining=nodes.Count;
+            parent>=0&&parent<nodes.Count&&remaining-->0;parent=nodes[parent].Parent)
         {
             var rect=nodes[parent].Bounds;
             if(rect.Height>=ManualAttachmentRules.DipToPixels(36,host.Dpi)
@@ -310,8 +311,10 @@ internal sealed class TopBarDockTracker
                 if (row.Height >= ManualAttachmentRules.DipToPixels(36, host.Dpi)
                     && row.Height <= ManualAttachmentRules.DipToPixels(80, host.Dpi)
                     && row.Top < host.WindowBounds.Top + ManualAttachmentRules.DipToPixels(80, host.Dpi)
-                    && row.Width > bounds.Width && row.Width > selectedWidth && Inside(row, bounds))
+                    && row.Width > bounds.Width && Inside(row, bounds))
                 {
+                    if (nodes[parent].Kind == "ToolBar") return parent;
+                    if (row.Width <= selectedWidth) continue;
                     selected = parent;
                     selectedWidth = row.Width;
                 }
@@ -331,8 +334,13 @@ internal sealed class TopBarDockTracker
                 && HeaderAncestor(i) >= 0).OrderBy(i => nodes[i].Bounds.Left).FirstOrDefault(-1);
         if (chat < 0 && !string.IsNullOrWhiteSpace(frame.DocumentTitle))
             chat = indices.Where(i => nodes[i].Kind is "Text" or "Button" or "Header"
-                    && nodes[i].Name == frame.DocumentTitle && !InsideContentTab(i) && HeaderAncestor(i) >= 0)
-                .OrderBy(i => nodes[i].Bounds.Top).ThenBy(i => nodes[i].Bounds.Left).FirstOrDefault(-1);
+                    && nodes[i].Name == frame.DocumentTitle && !InsideContentTab(i))
+                .Select(i => (Index: i, Row: HeaderAncestor(i)))
+                .Where(candidate => candidate.Row >= 0)
+                .OrderByDescending(candidate => nodes[candidate.Row].Kind == "ToolBar")
+                .ThenBy(candidate => nodes[candidate.Index].Bounds.Top)
+                .ThenBy(candidate => nodes[candidate.Index].Bounds.Left)
+                .Select(candidate => candidate.Index).FirstOrDefault(-1);
         if (chat < 0) return Missing("no verified chat tab or title header; browser new-tab ignored");
         var header = HeaderAncestor(chat);
         var anchor = nodes[chat].Bounds;
@@ -346,8 +354,13 @@ internal sealed class TopBarDockTracker
             .OrderBy(i => nodes[i].Bounds.Left).FirstOrDefault(-1) : -1;
         var source = plus >= 0 ? "chat tab row" : "chat title row";
         if (plus >= 0) anchor = nodes[plus].Bounds;
-        var controls = nodes.Where(node => node.Kind is "Button" or "TabItem" or "MenuItem"
-                or "Hyperlink" or "Text" or "Edit").Select(node => node.Bounds).ToList();
+        // UIA can report unclipped text or buttons from the scrolling transcript at the
+        // same Y as the top bar. Only controls in this toolbar can consume its free space.
+        var hasToolbar = nodes[header].Kind == "ToolBar";
+        var controls = indices.Where(i => nodes[i].Kind is "Button" or "TabItem" or "MenuItem"
+                or "Hyperlink" or "Text" or "Edit")
+            .Where(i => !hasToolbar || IsDescendant(i, header))
+            .Select(i => nodes[i].Bounds).ToList();
         if (plus < 0)
         {
             // Inline chat actions belong to the title cluster; right-aligned actions bound the lane.

@@ -1,17 +1,17 @@
 # CodexStatusbar
 
-[English](README.md) · **简体中文** · **v1.0.17**
+[English](README.md) · **简体中文** · **v1.0.19**
 
 **适用于 Windows Codex Desktop 的伴侣状态栏** · 本 fork：[duoxini/codex-statusbar](https://github.com/duoxini/codex-statusbar) · 衍生自：[dongyue-19/codex-statusbar](https://github.com/dongyue-19/codex-statusbar) · MIT
 
 ![状态栏显示在 Codex 顶部标题区域](docs/images/header-statusbar.png)
 
-本 fork 根据新版 Codex Desktop 布局调整了上游状态栏。默认显示在顶部标签/标题区域的空余位置，并读取 Codex 本地会话与账户数据，显示对话吞吐速度、累计 token、缓存命中率和账户额度。它是独立伴侣进程，不会修改或注入 Codex。
+CodexStatusbar 是独立运行的伴侣程序。它读取 Codex 本地会话与账户数据，在顶部聊天标签或标题旁显示对话吞吐速度、累计 token、缓存命中率和账户剩余额度。
 
 ## 本 fork 的功能
 
-- **默认停靠在顶部标题栏**，并按可用宽度切换紧凑布局；宽度恢复后重新展开指标，减少遮挡原生按钮。
-- **输入框内显示功能 Bug 较多，请酌情使用。** 可通过托盘切换；推荐使用默认顶部位置。
+- **随顶部空间调整显示。** 侧栏开合时，按聊天工具栏的可用宽度展开或精简指标。旧版选用输入框显示的用户，升级后会回到顶部。
+- **新版托盘菜单和图标。** 菜单跟随 Windows 浅色或深色外观，通知区使用紫色脉冲图标。
 - **悬停查看独立子代理列表**，头像按 Desktop ID 固定。近似响应吞吐量带有 `~` 标记；它使用观测到的输出时间和官方响应 token 数计算，不代表模型解码速度。
 - **明确指标定义：**累计 token 为输入加输出（缓存输入已包含在输入中）；缓存命中率为缓存输入除以输入；额度表示账户剩余比例。缺少或未经验证的数据会显示为不可用，不会猜测填充。
 - **展开更多会话信息：**在空间允许时显示输入、输出、缓存 token，以及上下文已用/容量和占比，便于区分累计消耗与当前上下文占用。
@@ -19,7 +19,7 @@
 
 ![悬停显示子代理面板](docs/images/agent-popup.png)
 
-登录计划任务会为当前用户启动已安装程序。托盘菜单可控制开机启动和位置。也可以通过以下参数检查或控制运行状态：
+启用开机启动后，登录计划任务会为当前用户启动状态栏。托盘菜单可控制开机启动、外观和显示指标。已安装的程序也支持以下命令。
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\CodexStatusbar\CodexStatusbar.exe" --startup-status
@@ -28,31 +28,39 @@
 & "$env:LOCALAPPDATA\Programs\CodexStatusbar\CodexStatusbar.exe" --restart
 ```
 
-![托盘菜单](docs/images/tray-menu.png)
-
 ## 安装
 
-从源码构建后，可直接运行 `dist\CodexStatusbar.exe`，或运行根目录的 `install.bat` 安装。若使用本地打包生成的 Windows x64 ZIP，请先解压，再运行其中的 `install.bat`。安装仅针对当前用户，无需管理员权限，也无需另装 .NET 运行时。卸载请运行 `install.bat -Mode Uninstall`。
+在 Windows 10 或 11 x64 上，从 [v1.0.19 发布页](https://github.com/duoxini/codex-statusbar/releases/tag/v1.0.19) 下载并运行 [CodexStatusbar-Setup.exe](https://github.com/duoxini/codex-statusbar/releases/download/v1.0.19/CodexStatusbar-Setup.exe)。安装仅针对当前用户，无需管理员权限或另装 .NET。
+
+升级时运行新版 Setup 覆盖安装，原有设置和开机启动选择会保留。卸载可在 Windows **设置 → 应用**中选择 **CodexStatusbar**，设置会保留下来供以后安装使用。
+
+如需校验下载文件，把下面命令的结果与同一发布页的 `SHA256.txt` 对照。
+
+```powershell
+Get-FileHash .\CodexStatusbar-Setup.exe -Algorithm SHA256
+```
 
 ## 从源码构建
 
-需要 Windows x64、PowerShell 7（`pwsh`）、.NET 10 SDK；运行 fixture 检查还需要 Python。
+在 Windows x64 上使用 PowerShell 7（`pwsh`）和 .NET 10 SDK 构建。测试数据检查需要 Python。
 
 ```powershell
 pwsh -File build.ps1
 ```
 
-构建会运行应用自检和 fixture 断言，然后将自包含可执行文件生成到 `dist\CodexStatusbar.exe`。创建安装 ZIP 包：
+构建会运行应用自检和测试数据检查，然后生成自包含的 `dist\CodexStatusbar.exe`。
+
+安装 Inno Setup 7.1 后，把编译器路径传给打包脚本。
 
 ```powershell
-pwsh -File package-stable.ps1
+pwsh -File build-setup.ps1 -CompilerPath 'C:\Path\To\ISCC.exe'
 ```
 
-ZIP 会生成在 `dist\`。打包不会上传或发布 GitHub Release。
+脚本会将 `CodexStatusbar-Setup.exe` 和 `SHA256.txt` 写入 `dist\`。
 
 ## 验收状态与限制
 
-真实 Windows 重启/自启验收仍为**待完成**。项目尚未证明在所有 Codex 窗口切换情形下都完全稳定。可选输入框位置存在已知显示问题，建议使用默认顶部位置。
+安装、升级和卸载的核验结果见 [v1.0.19 验收记录](docs/STABLE_1.0.19_ACCEPTANCE.md)。实际 Windows 重启后的登录自启验收仍为**待完成**。
 
 ## 归属与许可
 

@@ -44,11 +44,15 @@ internal static class ResponseSpeedsTests
         Start(state,"next-turn");
         Check("reused child retains its aged sample inside the same parent turn",state.DisplayTps==70&&state.DisplayTpsHeld);
         Usage(state,"new-root",10,17000,root:"different-root");
-        Check("a changed parent turn invalidates the retained child sample",state.DisplayTps is null&&state.ResponseSpeeds.Sample is null);
+        Check("a changed parent turn invalidates current speed but keeps the last reliable sample",
+            state.DisplayTps is null&&state.ResponseSpeeds.Sample is null&&state.ResponseSpeeds.RecentSample?.ResponseId=="same-count-new-id");
         var main=new RolloutStreamState{ReaderSessionIdentity="root",Model="gpt-6.1-sol"};
         Start(main);Item(main,"AgentMessage",1000,2000);Usage(main,"main-r1",100,2010,thread:"root",root:"turn");
         Start(main,"next-main-turn");
-        Check("new main turn never borrows the previous turn's speed",main.DisplayTps is null&&main.ResponseSpeeds.Sample is null);
+        Check("new main turn clears current speed but preserves recent response",main.DisplayTps is null
+            &&main.ResponseSpeeds.Sample is null&&main.ResponseSpeeds.RecentSample?.ResponseId=="main-r1");
+        main.ResponseSpeeds.Reset();
+        Check("reset clears current and recent samples",main.ResponseSpeeds.Sample is null&&main.ResponseSpeeds.RecentSample is null);
 
         var partial=new RolloutStreamState{ReaderSessionIdentity="child",Model="gpt-6-luna"};
         Item(partial,"AgentMessage",1000,2000);Usage(partial,"partial",100,2010);
@@ -60,8 +64,13 @@ internal static class ResponseSpeedsTests
         Check("child without task-start metadata retains an independent measured sample",Near(tesla.Tps,321000d/3120)&&tesla.Sample?.ResponseId=="tesla");
         Item(partial,"AgentMessage",7000,8000);Usage(partial,"foreign",9999,8010,thread:"foreign");
         Check("foreign replay usage cannot become this child's speed",partial.ResponseSpeeds.Sample?.ResponseId=="tesla");
+        Usage(partial,"next-root",100,6200,root:"new-root");
+        var afterRootChange=AgentSpeedMonitor.Describe(new("child","root","","gpt-6-luna","Tesla"),partial);
+        Check("child root change preserves recent sample without reporting it as current",
+            partial.ResponseSpeeds.Sample is null&&afterRootChange.Sample is null&&afterRootChange.RecentSample?.ResponseId=="tesla");
         Record(partial,"turn_context",new{model="gpt-6.1-sol"},9000);
-        Check("model changes clear speed measured by the previous model",partial.DisplayTps is null);
+        Check("model changes clear current and recent speed measured by the previous model",
+            partial.DisplayTps is null&&partial.ResponseSpeeds.Sample is null&&partial.ResponseSpeeds.RecentSample is null);
         partial.ResponseSpeeds.Reset();
         Check("reader reset removes sample, linkage and modern-carrier state",partial.ResponseSpeeds.Sample is null
             &&partial.ResponseSpeeds.RootTurnId is null&&!partial.ResponseSpeeds.SawModernUsage);
