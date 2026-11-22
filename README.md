@@ -1,67 +1,49 @@
 # CodexStatusbar
 
-**English** · [简体中文](README.zh-CN.md) · **v1.0.19**
+**English** · [简体中文](README.zh-CN.md)
 
-**A Windows companion for Codex Desktop** · fork: [duoxini/codex-statusbar](https://github.com/duoxini/codex-statusbar) · derived from [dongyue-19/codex-statusbar](https://github.com/dongyue-19/codex-statusbar) · MIT
+A Windows status bar for Codex Desktop. See response speed, token usage, cache hits, context occupancy, and remaining account limits next to the conversation title.
 
-![Statusbar in the Codex title area](docs/images/header-statusbar.png)
+[Download for Windows x64](https://github.com/duoxini/codex-statusbar/releases/latest) · [Build from source](#build-from-source)
 
-CodexStatusbar is a separate companion process that reads Codex's local session and account data. It shows conversation throughput, cumulative tokens, cache hit rate, and remaining account limits beside the chat tab or title.
+![TPS overview with the latest speed, a filled staircase trend, sample mean, peak, and first-token latency](docs/images/tps-overview.png)
 
-## What this fork adds
+*TPS overview from `main`, shown with sample data. See the release notes for the version and features in the downloadable installer.*
 
-- **Adaptive top-header placement.** Metrics expand or condense with the space available in the chat toolbar as the side panel opens and closes. Upgrading from input-box display moves the strip to the top header.
-- **Updated tray menu and icon.** The menu follows the Windows light or dark theme. The notification area uses a purple pulse icon.
-- **Independent child-agent rows on hover**, with Desktop ID-seeded avatars. Approximate response throughput is marked `~`; it is based on observed output timing and official response token counts, not a decoder-speed measurement.
-- **Clear metric definitions:** total tokens are cumulative input plus output (cached input is already included in input); cache hit rate is cached input divided by input; quota values are remaining account limits. Missing or unverified values stay unavailable rather than being guessed.
-- **More conversation detail when space allows:** input, output and cached tokens, plus context used/capacity and percentage, separating cumulative consumption from current context occupancy.
-- A per-user installer, tray controls, startup task, and status commands for checking startup registration and the live runtime.
+## What you can see
 
-![Child-agent hover panel](docs/images/agent-popup.png)
+- **Response speed.** Hover over TPS for the latest measured rate and a filled staircase of recent samples. The average and peak use the available samples from the past 10 minutes. First-token latency is shown when a measurement belongs to the same turn as the latest speed sample.
+- **10-minute history.** Open the history view from the speed card to inspect individual samples by time. Long gaps between samples are left blank.
+- **Token usage and cache.** Hover over a usage metric for exact input and output counts, cache reads, uncached input, and cache hit rate.
+- **Context and account limits.** See the current conversation's context occupancy and the account's remaining limits and reset times when available.
+- **Responsive layout.** The title-bar strip condenses as space narrows and keeps hover targets for the core metrics when it has room for icons. Child agents have their own measured speeds and history.
 
-When start with Windows is enabled, a per-user logon task launches the installed app. The tray menu controls startup, appearance, and visible metrics. The installed executable also accepts these commands.
+TPS is approximate response throughput based on measured output time and official token counts. Unknown values are left blank or marked unavailable.
 
-```powershell
-& "$env:LOCALAPPDATA\Programs\CodexStatusbar\CodexStatusbar.exe" --startup-status
-& "$env:LOCALAPPDATA\Programs\CodexStatusbar\CodexStatusbar.exe" --runtime-status
-& "$env:LOCALAPPDATA\Programs\CodexStatusbar\CodexStatusbar.exe" --stop
-& "$env:LOCALAPPDATA\Programs\CodexStatusbar\CodexStatusbar.exe" --restart
-```
+## Install or upgrade
 
-## Install
+1. Open the [latest CodexStatusbar Release](https://github.com/duoxini/codex-statusbar/releases/latest) and download **CodexStatusbar-Setup.exe**.
+2. Run Setup on Windows x64 and open Codex Desktop. CodexStatusbar installs for the current user.
+3. For an upgrade, run the new Setup over the existing installation to keep your settings and startup preference.
 
-Download [CodexStatusbar-Setup.exe](https://github.com/duoxini/codex-statusbar/releases/download/v1.0.19/CodexStatusbar-Setup.exe) from the [v1.0.19 release](https://github.com/duoxini/codex-statusbar/releases/tag/v1.0.19) and run it on Windows 10 or 11 x64. The installer runs for the current user without administrator elevation or a separate .NET installation.
-
-For an upgrade, run the new Setup over the existing installation. It preserves your settings and startup preference. Uninstall **CodexStatusbar** from Windows **Settings → Apps**. Your settings remain available for a reinstall.
-
-To verify the download, compare the command output with `SHA256.txt` from the same release.
-
-```powershell
-Get-FileHash .\CodexStatusbar-Setup.exe -Algorithm SHA256
-```
+The notification-area menu controls appearance and start with Windows. The installed status bar runs as a separate process alongside Codex Desktop.
 
 ## Build from source
 
-Build on Windows x64 with PowerShell 7 (`pwsh`) and the .NET 10 SDK. The fixture checks use Python.
+Run the build script in PowerShell 7 on Windows x64 with the .NET 10 SDK installed.
 
 ```powershell
 pwsh -File build.ps1
 ```
 
-The build runs the application's self-checks and fixture expectations, then writes the self-contained `dist\CodexStatusbar.exe`.
-
-With Inno Setup 7.1 installed, pass its command-line compiler to the packaging script.
+The script runs the self-tests and writes a self-contained `dist\CodexStatusbar.exe`. The following command opens a standalone preview of the speed card with sample data.
 
 ```powershell
-pwsh -File build-setup.ps1 -CompilerPath 'C:\Path\To\ISCC.exe'
+.\dist\CodexStatusbar.exe --tps-hover-interaction
 ```
 
-The script writes `CodexStatusbar-Setup.exe` and `SHA256.txt` to `dist\`.
+## Acknowledgements and license
 
-## Status and limitations
+This project builds on [dongyue-19/codex-statusbar](https://github.com/dongyue-19/codex-statusbar) and retains attribution to [codex-token-overlay](https://github.com/soleillevant0125/codex-token-overlay). The TPS overview takes design inspiration from [Antigrative Dashboard](https://github.com/ATtacK030130/antigrative-dashboard).
 
-See the [v1.0.19 acceptance record](docs/STABLE_1.0.19_ACCEPTANCE.md) for the tested installation and upgrade paths. Real Windows reboot and logon-startup acceptance is **pending**.
-
-## Attribution and license
-
-This fork derives from [dongyue-19/codex-statusbar](https://github.com/dongyue-19/codex-statusbar), itself retaining the original `codex-token-overlay` MIT attribution. See `THIRD-PARTY-NOTICES.md`, `LICENSE`, and `LICENSE-codex-token-overlay`. Codex Desktop avatar resources retain their upstream ownership and notices; this fork does not claim ownership of them. This project is not developed, endorsed, or supported by OpenAI.
+Project code is available under the [MIT License](LICENSE). See the [original overlay license](LICENSE-codex-token-overlay) and [third-party notices](THIRD-PARTY-NOTICES.md) for the relevant attributions and asset rights.
