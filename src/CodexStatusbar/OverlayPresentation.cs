@@ -13,7 +13,7 @@ internal enum StripIcon { Speed, Tokens, Input, Output, Cache, Context, Clock, C
 
 internal sealed record StripMetric(StripIcon Icon, string Label, string Value,
     bool Available = true, double? Progress = null, bool Condensed = false, bool ShowIcon = true,
-    bool ChildAgent = false, IReadOnlyList<string>? AvatarThreadIds = null);
+    bool ChildAgent = false, IReadOnlyList<string>? AvatarThreadIds = null, bool IconOnly = false);
 
 internal sealed record OverlayPresentation(
     OverlayMetric Primary,
@@ -208,7 +208,7 @@ internal static class OverlayPresentationBuilder
     }
 
     private static string FormatStripMetrics(IReadOnlyList<StripMetric> metrics) =>
-        string.Join(" · ", metrics.Select(metric => $"{metric.Label} {metric.Value}"));
+        string.Join(" · ", metrics.Select(metric => metric.IconOnly ? $"{metric.Label}图标" : $"{metric.Label} {metric.Value}"));
 
     internal static IReadOnlyList<IReadOnlyList<StripMetric>> BuildMetricVariants(TokenSnapshot snapshot)
     {
@@ -273,12 +273,14 @@ internal static class OverlayPresentationBuilder
         var denseCache = compactCache with { Label = "", Condensed = true };
         var denseContext = compactContext with { Label = "", Condensed = true };
         var denseQuotas = compactQuotas.Select(metric => metric with { Condensed = true }).ToArray();
+        StripMetric IconOnly(StripMetric metric) => metric with { Condensed = true, IconOnly = true, ShowIcon = true };
         var variants = new List<IReadOnlyList<StripMetric>>
         {
             new[] { speed }.Concat(childState).Concat(new[] { total, input, output, cache, context }).Concat(quotas).Append(status).ToArray(),
             new[] { speed }.Concat(childSpeeds).Concat(new[] { total, input, output, compactCache, compactContext }).Concat(compactQuotas).ToArray(),
             new[] { speed }.Concat(childSpeeds).Concat(new[] { total, compactCache, compactContext }).Concat(compactQuotas).ToArray(),
             new[] { denseSpeed }.Concat(denseChildren).Concat(new[] { denseTotal, denseCache, denseContext }).Concat(denseQuotas).ToArray(),
+            new[] { denseSpeed }.Concat(denseChildren).Concat(new[] { IconOnly(cache), IconOnly(context) }).Concat(denseQuotas).ToArray(),
             new[] { denseSpeed }.Concat(denseChildren).Concat(new[] { denseTotal, denseCache }).Concat(denseQuotas).ToArray()
         };
         if (denseChildren.Length > 0)
@@ -291,7 +293,10 @@ internal static class OverlayPresentationBuilder
             var narrowSpeeds = new[] { denseSpeed with { ShowIcon = false } }.Concat(smallChildren).ToArray();
             variants.Add(narrowSpeeds.Concat(denseQuotas).ToArray());
             variants.Add(narrowSpeeds);
+            var child = childSpeeds[0] with { Label = "子代理", AvatarThreadIds = [primary!.ThreadId] };
+            variants.Add([IconOnly(speed), IconOnly(child), IconOnly(cache), IconOnly(context)]);
         }
+        variants.Add([IconOnly(speed), IconOnly(cache), IconOnly(context)]);
         variants.Add(compactQuotas);
         return variants;
     }

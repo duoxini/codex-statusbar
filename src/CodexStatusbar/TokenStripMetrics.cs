@@ -7,25 +7,56 @@ internal sealed partial class TokenStripForm
     // Report the actual fitted speed cell, including the case where a narrow layout hides it.
     internal string? CurrentTpsText => _presentation.MetricVariants is { Count: > 0 } variants
         ? variants[Math.Clamp(_capsuleVariantIndex, 0, variants.Count - 1)]
-            .FirstOrDefault(m => m.Icon == StripIcon.Speed && !m.ChildAgent)?.Value : null;
-    private int _childAnchorVersion = -1;
-    private Rectangle _childAnchor;
-    private int _speedAnchorVersion = -1;
-    private Rectangle _speedAnchor;
-    // Same font metrics and gap policy as DrawMetricLine, including the current responsive variant.
-    internal Rectangle ChildAgentScreenBounds() => MetricScreenBounds(false);
-    internal Rectangle TpsScreenBounds() => MetricScreenBounds(true);
-    internal Rectangle ChildTpsScreenBounds() => MetricScreenBounds(true, true);
-    private Rectangle MetricScreenBounds(bool speed, bool childSpeed = false)
+            .FirstOrDefault(m => m.Icon == StripIcon.Speed && !m.ChildAgent && !m.IconOnly)?.Value : null;
+
+    private readonly record struct MetricCell(StripMetric Metric, Rectangle Bounds, Rectangle RateBounds);
+    private int _metricCellsVersion = -1;
+    private MetricCell[] _metricCells = [];
+    private Rectangle _hoveredMetric;
+
+    internal Rectangle ChildAgentScreenBounds() => ToScreen(GetMetricCells().FirstOrDefault(cell => cell.Metric.ChildAgent).Bounds);
+    internal Rectangle TpsScreenBounds() => ToScreen(GetMetricCells().FirstOrDefault(cell =>
+        cell.Metric.Icon == StripIcon.Speed && !cell.Metric.ChildAgent).Bounds);
+    internal Rectangle ChildTpsScreenBounds() => ToScreen(GetMetricCells().FirstOrDefault(cell =>
+        cell.Metric.Icon == StripIcon.Speed && cell.Metric.ChildAgent).RateBounds);
+    internal Rectangle DetailScreenBounds(StripIcon icon) => ToScreen(GetMetricCells().FirstOrDefault(cell => cell.Metric.Icon == icon).Bounds);
+    internal (StripIcon Icon, MetricDetailKind Kind, Rectangle Bounds)? DetailAt(Point screenPoint)
     {
-        if (CurrentLayout is null || _presentation.MetricVariants is not { Count: > 0 } variants)
-            return Rectangle.Empty;
-        if (!speed && _childAnchorVersion == _presentationVersion)
-            return _childAnchor.IsEmpty ? Rectangle.Empty : new Rectangle(Left+_childAnchor.X,Top+_childAnchor.Y,_childAnchor.Width,_childAnchor.Height);
-        if (speed && !childSpeed && _speedAnchorVersion == _presentationVersion)
-            return _speedAnchor.IsEmpty ? Rectangle.Empty : new Rectangle(Left+_speedAnchor.X,Top+_speedAnchor.Y,_speedAnchor.Width,_speedAnchor.Height);
-        if (!speed) { _childAnchorVersion = _presentationVersion; _childAnchor = Rectangle.Empty; }
-        else if (!childSpeed) { _speedAnchorVersion = _presentationVersion; _speedAnchor = Rectangle.Empty; }
+        var local = new Point(screenPoint.X - Left, screenPoint.Y - Top);
+        foreach (var cell in GetMetricCells())
+        {
+            if (!cell.Bounds.Contains(local)) continue;
+            return cell.Metric.Icon switch
+            {
+                StripIcon.Tokens or StripIcon.Input or StripIcon.Output or StripIcon.Cache =>
+                    (cell.Metric.Icon, MetricDetailKind.Usage, ToScreen(cell.Bounds)),
+                StripIcon.Context or StripIcon.Clock or StripIcon.Calendar =>
+                    (cell.Metric.Icon, MetricDetailKind.ContextQuota, ToScreen(cell.Bounds)),
+                _ => null
+            };
+        }
+        return null;
+    }
+
+    internal void SetHoveredMetric(Rectangle screenBounds)
+    {
+        var local = screenBounds.IsEmpty ? Rectangle.Empty
+            : new Rectangle(screenBounds.X - Left, screenBounds.Y - Top, screenBounds.Width, screenBounds.Height);
+        if (_hoveredMetric == local) return;
+        _hoveredMetric = local;
+        InvalidateSurface();
+    }
+
+    private Rectangle ToScreen(Rectangle bounds) => bounds.IsEmpty ? Rectangle.Empty
+        : new Rectangle(Left + bounds.X, Top + bounds.Y, bounds.Width, bounds.Height);
+
+    private MetricCell[] GetMetricCells()
+    {
+        if (CurrentLayout is null || CurrentLayout.State == OverlayVisualState.HiddenForSpace || IsEditMode ||
+            _presentation.MetricVariants is not { Count: > 0 } variants)
+            return [];
+        if (_metricCellsVersion == _presentationVersion) return _metricCells;
+
         var items = variants[Math.Clamp(_capsuleVariantIndex, 0, variants.Count - 1)];
         using var bitmap = new Bitmap(1, 1);
         bitmap.SetResolution(EffectiveDpi, EffectiveDpi);
@@ -35,28 +66,24 @@ internal sealed partial class TokenStripForm
         using var valueFont = new Font("Segoe UI Semibold", font.SizeInPoints, FontStyle.Regular, GraphicsUnit.Point);
         var factor = (float)(EffectiveDpi / 96d * EffectiveScalePercent / 100d);
         var bounds = CurrentLayout.CapsuleBounds.ToRectangle();
-        var padding = (float)Math.Ceiling(OverlayLayoutCalculator.CapsulePaddingXDip * factor);
-        var widths = items.Select(item => MetricWidth(graphics, item, font, valueFont, factor)).ToArray();
-        var gap = items.Count > 1 ? ResolveMetricGroupGap(MetricGroupGap(items, factor),
-            (bounds.Width - 2 * padding - widths.Sum()) / (items.Count - 1), factor) : 0;
-        var x = bounds.Left + padding;
-        for (var i = 0; i < items.Count; i++)
+        var cells = new MetricCell[items.Count];
+        var index = 0;
+        foreach (var run in ArrangeMetricLine(graphics, items, font, valueFont, bounds, factor))
         {
-            if (speed ? items[i].Icon == StripIcon.Speed && items[i].ChildAgent == childSpeed : items[i].ChildAgent)
+            Rectangle Hit(float start, float end) => Rectangle.Intersect(bounds,
+                Rectangle.FromLTRB((int)Math.Floor(start), bounds.Top, (int)Math.Ceiling(end), bounds.Bottom));
+            var metric = run.Metric;
+            var rate = Rectangle.Empty;
+            if (metric.Icon == StripIcon.Speed && metric.ChildAgent && !metric.IconOnly && run.ValueWidth > 0)
             {
-                var start = speed ? x + MetricIconAdvance(items[i], factor) + MeasureWidth(graphics, items[i].Label, font) + MetricLabelGap(items[i], factor) : x;
-                var end = x + widths[i];
-                if (childSpeed && items[i].Value.IndexOf("  +", StringComparison.Ordinal) is var suffix && suffix >= 0)
-                    end = start + MeasureWidth(graphics, items[i].Value[..suffix], valueFont);
-                var local = Rectangle.Intersect(bounds, Rectangle.FromLTRB((int)Math.Floor(start), bounds.Top,
-                    (int)Math.Ceiling(end), bounds.Bottom));
-                if (!speed) _childAnchor = local;
-                else if (!childSpeed) _speedAnchor = local;
-                return new Rectangle(Left + local.X, Top + local.Y, local.Width, local.Height);
+                var suffix = metric.Value.IndexOf("  +", StringComparison.Ordinal);
+                var width = suffix >= 0 ? MeasureWidth(graphics, metric.Value[..suffix], valueFont) : run.ValueWidth;
+                rate = Hit(run.ValueX, run.ValueX + width);
             }
-            x += widths[i] + gap;
+            cells[index++] = new(metric, Hit(run.X, run.ValueX + run.ValueWidth), rate);
         }
-        return Rectangle.Empty;
+        _metricCellsVersion = _presentationVersion;
+        return _metricCells = cells;
     }
 
     // Shared measurement and drawing keep each icon, label and value inside the fitted lane.
@@ -72,14 +99,36 @@ internal sealed partial class TokenStripForm
         (float)Math.Ceiling((items.All(item => item.Condensed) ? 10 : 18) * factor);
     internal static float ResolveMetricGroupGap(float naturalGap, float availableGap, float factor) =>
         Math.Clamp(availableGap, naturalGap, Math.Max(naturalGap, (float)Math.Ceiling(26 * factor)));
-    private static float MetricIconAdvance(StripMetric item, float factor) =>
-        item.ShowIcon ? (float)Math.Ceiling((item.AvatarThreadIds is { Count: >0 } ids
-            ? 18+8*(Math.Min(3,ids.Count)-1) : item.Condensed ? 16 : 18) * factor) : 0;
+    private static float MetricIconAdvance(StripMetric item, float factor) => item.ShowIcon
+        ? (float)Math.Ceiling((item.IconOnly ? 18 : item.AvatarThreadIds is { Count: > 0 } ids
+            ? 18 + 8 * (Math.Min(3, ids.Count) - 1) : item.Condensed ? 16 : 18) * factor) : 0;
     private static float MetricLabelGap(StripMetric item, float factor) =>
-        string.IsNullOrEmpty(item.Label) ? 0 : (float)Math.Ceiling(4 * factor);
+        item.IconOnly || string.IsNullOrEmpty(item.Label) ? 0 : (float)Math.Ceiling(4 * factor);
     private static float MetricWidth(Graphics graphics, StripMetric item, Font labelFont, Font valueFont, float factor) =>
-        MetricIconAdvance(item, factor) + MeasureWidth(graphics, item.Label, labelFont)
-        + MetricLabelGap(item, factor) + MeasureWidth(graphics, item.Value, valueFont);
+        MetricIconAdvance(item, factor) + (item.IconOnly ? 0 : MeasureWidth(graphics, item.Label, labelFont)
+        + MetricLabelGap(item, factor) + MeasureWidth(graphics, item.Value, valueFont));
+
+    private readonly record struct MetricRun(StripMetric Metric, float X, float LabelX, float LabelWidth,
+        float ValueX, float ValueWidth, float Gap);
+
+    private static IEnumerable<MetricRun> ArrangeMetricLine(Graphics graphics, IReadOnlyList<StripMetric> items,
+        Font labelFont, Font valueFont, Rectangle bounds, float factor)
+    {
+        var padding = (float)Math.Ceiling(OverlayLayoutCalculator.CapsulePaddingXDip * factor);
+        var x = bounds.Left + padding;
+        var gap = items.Count > 1 ? ResolveMetricGroupGap(MetricGroupGap(items, factor),
+            (bounds.Width - 2 * padding - items.Sum(item => MetricWidth(graphics, item, labelFont, valueFont, factor))) /
+            (items.Count - 1), factor) : 0;
+        foreach (var item in items)
+        {
+            var labelX = x + MetricIconAdvance(item, factor);
+            var labelWidth = item.IconOnly ? 0 : MeasureWidth(graphics, item.Label, labelFont);
+            var valueX = labelX + labelWidth + MetricLabelGap(item, factor);
+            var valueWidth = item.IconOnly ? 0 : MeasureWidth(graphics, item.Value, valueFont);
+            yield return new(item, x, labelX, labelWidth, valueX, valueWidth, gap);
+            x = valueX + valueWidth + gap;
+        }
+    }
 
     private void DrawMetricLine(Graphics graphics, IReadOnlyList<StripMetric> items, Font labelFont,
         Rectangle bounds, bool shadow, OverlayRenderMetrics metrics)
@@ -87,38 +136,44 @@ internal sealed partial class TokenStripForm
         if (items.Count == 0) return;
         var factor = (float)(EffectiveDpi / 96d * EffectiveScalePercent / 100d);
         using var valueFont = new Font("Segoe UI Semibold", labelFont.SizeInPoints, FontStyle.Regular, GraphicsUnit.Point);
-        var padding = (float)Math.Ceiling(OverlayLayoutCalculator.CapsulePaddingXDip * factor);
-        var widths = items.Select(item => MetricWidth(graphics, item, labelFont, valueFont, factor)).ToArray();
         var center = bounds.Top + bounds.Height / 2f;
-        var groupGap = items.Count > 1
-            ? ResolveMetricGroupGap(MetricGroupGap(items, factor),
-                (bounds.Width - 2 * padding - widths.Sum()) / (items.Count - 1), factor) : 0;
-        var x = bounds.Left + padding;
-        using var divider = new Pen(Color.FromArgb(75, _palette.Divider), Math.Max(1, factor));
-        for (var index = 0; index < items.Count; index++)
+        if (!_hoveredMetric.IsEmpty)
         {
-            var item = items[index];
-            if (index > 0)
+            var highlight = Rectangle.Intersect(bounds, Rectangle.Inflate(_hoveredMetric, (int)Math.Ceiling(3 * factor), 0));
+            if (highlight.Width > 0 && highlight.Height > 4 * factor)
             {
-                var dividerX = x - groupGap / 2;
+                using var path = PopupChrome.Rounded(RectangleF.Inflate(highlight, 0, -2 * factor), 5 * factor);
+                using var fill = new SolidBrush(Color.FromArgb(24, _palette.Accent));
+                graphics.FillPath(fill, path);
+            }
+        }
+        using var divider = new Pen(Color.FromArgb(75, _palette.Divider), Math.Max(1, factor));
+        var first = true;
+        foreach (var run in ArrangeMetricLine(graphics, items, labelFont, valueFont, bounds, factor))
+        {
+            var item = run.Metric;
+            if (!first)
+            {
+                var dividerX = run.X - run.Gap / 2;
                 graphics.DrawLine(divider, dividerX, center - 5 * factor, dividerX, center + 5 * factor);
             }
+            first = false;
             var accentIcon = item.Available && (item.Icon == StripIcon.Speed
                 || item.Icon == StripIcon.Status && item.Progress == 1);
-            var iconColor = accentIcon ? _palette.Accent : _palette.Label;
-            if (item.ShowIcon) DrawMetricIcon(graphics, item, x, center - 6.5f * factor, 13 * factor, iconColor);
-            var labelX = x + MetricIconAdvance(item, factor);
-            var labelWidth = MeasureWidth(graphics, item.Label, labelFont);
-            DrawAlignedText(graphics, item.Label, labelFont,
-                new Rectangle((int)Math.Round(labelX), bounds.Top, labelWidth + 1, bounds.Height),
-                _palette.Label, TextAlignment.Near, shadow, metrics);
-            var valueX = labelX + labelWidth + MetricLabelGap(item, factor);
-            var valueWidth = MeasureWidth(graphics, item.Value, valueFont);
+            var quotaColor = item.Icon is StripIcon.Clock or StripIcon.Calendar && item.Progress is { } remaining
+                ? PopupChrome.MeterColor(_palette, remaining, remaining: true) : (Color?)null;
+            var iconColor = quotaColor ?? (accentIcon ? _palette.Accent : item.IconOnly ? _palette.Value : _palette.Label);
+            var iconX = run.X + (item.IconOnly ? (run.LabelX - run.X - 13 * factor) / 2 : 0);
+            if (item.ShowIcon) DrawMetricIcon(graphics, item, iconX, center - 6.5f * factor, 13 * factor, iconColor);
+            if (item.IconOnly) continue;
+            if (run.LabelWidth > 0)
+                DrawAlignedText(graphics, item.Label, labelFont,
+                    new Rectangle((int)Math.Round(run.LabelX), bounds.Top, (int)run.LabelWidth + 1, bounds.Height),
+                    _palette.Label, TextAlignment.Near, shadow, metrics);
+            var valueColor = item.Available ? quotaColor ?? _palette.Value : _palette.Label;
             DrawAlignedText(graphics, item.Value, valueFont,
-                new Rectangle((int)Math.Round(valueX), bounds.Top, valueWidth + 1, bounds.Height),
-                item.Available && item.Icon is not (StripIcon.Input or StripIcon.Output or StripIcon.Cache)
-                    ? _palette.Value : _palette.Label, TextAlignment.Near, shadow, metrics);
-            x += MetricWidth(graphics, item, labelFont, valueFont, factor) + groupGap;
+                new Rectangle((int)Math.Round(run.ValueX), bounds.Top, (int)run.ValueWidth + 1, bounds.Height),
+                valueColor, TextAlignment.Near, shadow, metrics);
         }
     }
 
@@ -134,8 +189,9 @@ internal sealed partial class TokenStripForm
         if(item.Icon==StripIcon.Context)
         {
             var nativeSize=size*12/13;var inset=(size-nativeSize)/2;
-            // Desktop's standalone description token is 50% foreground (white in dark mode).
-            var description=Color.FromArgb(128,_palette.Background.GetBrightness()>.5f?_palette.Value:Color.White);
+            // When the ring is the only visible label, lift its contrast against the host.
+            var description = Color.FromArgb(item.IconOnly ? 205 : 128,
+                _palette.Background.GetBrightness() > .5f ? _palette.Value : Color.White);
             DesktopContextRing.Draw(graphics,new(x+inset,y+inset,nativeSize,nativeSize),item.Progress,description);
             return;
         }

@@ -113,6 +113,7 @@ internal static class RenderProbe
             Path.Combine(outputDirectory, "render-probe.json"),
             JsonSerializer.Serialize(report, JsonOptions),
             new UTF8Encoding(false));
+        MetricDetailTests.Render(outputDirectory);
 
         Console.WriteLine($"render probe written to {outputDirectory}");
         Console.WriteLine($"  layered : partial pixels {layeredHalo.PartialPixels}, max channel spread {layeredHalo.MaxChannelSpread}, neutral-text spread {layeredHalo.NeutralTextMaxChannelSpread}");

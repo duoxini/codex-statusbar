@@ -38,6 +38,7 @@ internal sealed class BoundWindowOverlay : IDisposable
     private int _responsiveLevel = -1;
     private string? _lastPlacementReport;
     private readonly System.Windows.Forms.Timer _headerTimer;
+    private Rectangle _composerHoverArea;
     private CodexWindowTarget? _headerTarget;
     private OverlayThemePalette? _headerPalette;
     private long _lastHeaderOcclusionCheck;
@@ -162,7 +163,7 @@ internal sealed class BoundWindowOverlay : IDisposable
             PlaceHeader(target,palette,anyCodexForeground);
             return;
         }
-        _headerTimer.Stop();_headerTarget=null;
+        _headerTarget = null;
 
         var dockRevision = _dockTracker.Revision;
         var dock = dockRevision == _lastDockRevision && _lastDock is not null
@@ -222,17 +223,27 @@ internal sealed class BoundWindowOverlay : IDisposable
             _form.RefreshSurface();
         }
         _form.SyncHostZOrder(_hostHandle, anyCodexForeground);
-        _agentHover.Tick(_hostHandle, _snapshot, palette,
-            visibleHost.ToRectangle(), dpi, scale);
+        _composerHoverArea = visibleHost.ToRectangle();
+        _headerPalette = palette;
+        if (GetForegroundWindow() == _hostHandle) _headerTimer.Start();
+        else _headerTimer.Stop();
+        _agentHover.Tick(_hostHandle, _snapshot, palette, _composerHoverArea, dpi, scale);
         ReportPlacement($"visible: screen={host.WorkingArea}, dpi={dpi}, bounds={layout.WindowBounds}");
     }
 
     private void RefreshHeaderFrame()
     {
         using var surfaceFrame=_form.DeferSurfaceUpdates();
-        if(Volatile.Read(ref _disposed)!=0 || _surfaceSuppressed || _settings.PositionMode!=OverlayPositionMode.TopBar
-            || _headerTarget is null || _headerPalette is null || GetForegroundWindow()!=_hostHandle)
-        { _headerTimer.Stop();return; }
+        if(Volatile.Read(ref _disposed)!=0 || _surfaceSuppressed
+            || _headerPalette is null || GetForegroundWindow()!=_hostHandle)
+        { _agentHover.Reset(); _headerTimer.Stop();return; }
+        if (_settings.PositionMode == OverlayPositionMode.ComposerContextLeft && _form.Visible && _lastLayout is { } composer)
+        {
+            _agentHover.Tick(_hostHandle, _snapshot, _headerPalette, _composerHoverArea, composer.Dpi, composer.ScalePercent);
+            return;
+        }
+        if (_settings.PositionMode != OverlayPositionMode.TopBar || _headerTarget is null)
+        { _agentHover.Reset(); _headerTimer.Stop(); return; }
         // Native host moves/sizing still use the existing host tracker. This path is for internal
         // pane changes whose top-level HWND rectangle never changes.
         if(!HostWindowSampler.TryReadWindowRect(_hostHandle,out var bounds)
@@ -275,6 +286,7 @@ internal sealed class BoundWindowOverlay : IDisposable
     public void Hide(string reason = "hidden or occluded")
     {
         _agentHover.Reset();
+        if (_settings.PositionMode != OverlayPositionMode.TopBar) _headerTimer.Stop();
         if (Volatile.Read(ref _disposed) == 0 && !_form.IsDisposed)
             _form.Hide();
         ReportPlacement(reason);
@@ -434,6 +446,7 @@ internal sealed class BoundWindowOverlay : IDisposable
         var dx = sample.CurrentBounds.X - sample.PreviousBounds.X;
         var dy = sample.CurrentBounds.Y - sample.PreviousBounds.Y;
         if (dx == 0 && dy == 0) { _hostSampler.Commit(); return; }
+        _agentHover.Reset();
         if (_lastLayout is not { } oldLayout || _lastDock is not { } oldDock)
         {
             Hide();
@@ -445,6 +458,7 @@ internal sealed class BoundWindowOverlay : IDisposable
             WindowBounds = PositionFastPathRules.Translate(oldLayout.WindowBounds, dx, dy),
         };
         _lastLayout = shiftedLayout;
+        _composerHoverArea.Offset(dx, dy);
         _lastDock = oldDock with
         {
             ReferenceRect = PositionFastPathRules.Translate(oldDock.ReferenceRect, dx, dy),

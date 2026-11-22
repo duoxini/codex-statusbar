@@ -161,6 +161,7 @@ internal static class SelfTest
         RunTopBarDock();
         foreach (var check in AgentSpeedsTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in AgentHoverTests.Evaluate()) Check(check.Name, check.Passed, true);
+        foreach (var check in MetricDetailTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in TpsHistoryTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in SpeedDisplayTests.Evaluate()) Check(check.Name, check.Passed, true);
         foreach (var check in TpsHistoryPopupTests.Evaluate()) Check(check.Name, check.Passed, true);

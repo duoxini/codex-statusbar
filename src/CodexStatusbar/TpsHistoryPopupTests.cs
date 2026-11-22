@@ -10,7 +10,7 @@ internal static class TpsHistoryPopupTests
     private static TpsHistoryPoint[] Samples() =>
         [(new(Now.AddMinutes(-9.5), 32)), (new(Now.AddMinutes(-8.7), 68)),
          (new(Now.AddMinutes(-6.2), 45)), (new(Now.AddMinutes(-5.8), 82)),
-         (new(Now.AddMinutes(-2.1), 54)), (new(Now.AddMinutes(-.4), 73))];
+         (new(Now.AddMinutes(-2.1), 54)), (new(Now.AddMinutes(-.4), 73, 600))];
 
     internal static IReadOnlyList<(string Name, bool Passed)> Evaluate()
     {
@@ -36,10 +36,25 @@ internal static class TpsHistoryPopupTests
         Check("row history falls back to left when right side is full", !onLeft.IsEmpty && onLeft.Right < rightList.Left);
         var narrow = TpsHistoryPopup.CalculateDetailsBounds(list, new(300, 0, 420, 800), 1);
         Check("narrow host row history never covers the list", narrow.IsEmpty || !narrow.IntersectsWith(list));
+        var tallList = new Rectangle(350, 45, 356, 510);
+        var tallBeside = TpsHistoryPopup.CalculateDetailsBounds(tallList, new(0, 0, 1200, 600), 1);
+        Check("history still opens beside a list when neither vertical side has room", !tallBeside.IsEmpty && tallBeside.Left > tallList.Right);
+        var crowdedAnchor = new Rectangle(350, 160, 80, 25);
+        Check("history never overlaps its strip to fit a shallow host", TpsHistoryPopup.CalculateBounds(crowdedAnchor,
+            new(0, 0, 1000, 350), 1, history: true).IsEmpty);
+        var normalArea = new Rectangle(0, 0, 1000, 800);
+        var normalAnchor = new Rectangle(150, 60, 100, 22);
+        var overviewBounds = TpsHistoryPopup.CalculateBounds(normalAnchor, normalArea, 1);
+        var historyBounds = TpsHistoryPopup.CalculateBounds(normalAnchor, normalArea, 1, history: true);
+        Check("the default overview is compact and history expands at the same anchor",
+            overviewBounds.Height == 194 && historyBounds.Height == 260 && overviewBounds.Location == historyBounds.Location);
         using var popup = new TpsHistoryPopup();
-        popup.Bounds = new(0, 0, 380, 260);
+        popup.Bounds = new(-28000, -28000, 380, 260);
         popup.UpdateContent("响应速度", Samples(), OverlayThemePalette.For(OverlayThemeKind.Light), 1, Now);
-        Check("latest sampled value is available to accessibility", popup.AccessibleDescription!.Contains("73 tok/s"));
+        Check("the overview exposes latest, sample average, peak, scope and matched TTFT", !popup.ShowingHistory
+            && popup.Overview is { Count: 6, Average: 59, Peak: 82, Latest: { Tps: 73, FirstTokenMs: 600 } }
+            && popup.AccessibleDescription!.Contains("73 tok/s") && popup.AccessibleDescription.Contains("近 10 分钟")
+            && popup.AccessibleDescription.Contains("0.60 s"));
         var point = Samples()[2];
         Check("hover selects actual sample", popup.SampleAt(popup.SampleClientPosition(point)) == point);
         Check("hover away from samples does not invent a value", popup.SampleAt(new Point(20, 20)) is null);
@@ -55,6 +70,30 @@ internal static class TpsHistoryPopupTests
         Check("history popup has no native owner", GetWindow(handle, 4) == IntPtr.Zero);
         Check("history popup rejects mouse activation", SendMessage(handle, 0x21, IntPtr.Zero, IntPtr.Zero) == new IntPtr(3));
         Check("history popup handle preserves foreground", foreground == GetForegroundWindow());
+        popup.Show();
+        var toggle = popup.ViewSwitchClientBounds;
+        var pointParam = new IntPtr(((toggle.Top + toggle.Height / 2) << 16) | (toggle.Left + toggle.Width / 2));
+        void ClickToggle()
+        {
+            SendMessage(handle, 0x0201, new IntPtr(1), pointParam);
+            SendMessage(handle, 0x0202, IntPtr.Zero, pointParam);
+        }
+        ClickToggle();
+        Check("the native view switch shows history without activating the popup",
+            popup.ShowingHistory && popup.AccessibleName == "10 分钟速度历史" && foreground == GetForegroundWindow());
+        popup.UpdateContent("响应速度", Samples(), OverlayThemePalette.For(OverlayThemeKind.Light), 1, Now.AddSeconds(1));
+        Check("history remains selected while the visible data refreshes", popup.ShowingHistory);
+        ClickToggle();
+        Check("the same native button returns to the overview", !popup.ShowingHistory);
+        ClickToggle();
+        popup.Hide();
+        popup.Show();
+        Check("reopening after a hover exit defaults to the overview", !popup.ShowingHistory);
+        popup.Hide();
+        popup.UpdateContent("响应速度", [new(Now.AddMinutes(-11), 500), new(Now.AddSeconds(1), 500), new(Now, double.NaN)],
+            OverlayThemePalette.For(OverlayThemeKind.Light), 1, Now);
+        Check("the overview leaves empty statistics blank for missing, expired or invalid samples",
+            popup.Overview is { Count: 0, Average: null, Peak: null, Latest: null });
         using var preview = popup.RenderPreview();
         Check("history preview includes transparent shadow margin", preview.GetPixel(0, 0).A == 0 && preview.GetPixel(preview.Width / 2, preview.Height / 2).A > 0);
         return checks;
@@ -70,8 +109,21 @@ internal static class TpsHistoryPopupTests
         {
             var f = dpi / 96f;
             using var popup = new TpsHistoryPopup();
-            popup.Bounds = new(0, 0, (int)(380*f), (int)(260*f));
+            popup.Bounds = new(0, 0, (int)(380*f), (int)(194*f));
             popup.UpdateContent("响应速度", empty ? [] : Samples(), OverlayThemePalette.For(theme), f, Now);
+            var overviewPath = Path.Combine(output, $"overview-{(empty ? "empty" : "samples")}-{theme}-{dpi}.png");
+            using (var preview = popup.RenderPreview()) preview.Save(overviewPath, ImageFormat.Png);
+            files.Add(overviewPath);
+            if (!empty)
+            {
+                popup.Size = new Size((int)(280 * f), (int)(183 * f));
+                var narrowPath = Path.Combine(output, $"overview-narrow-{theme}-{dpi}.png");
+                using var narrow = popup.RenderPreview();
+                narrow.Save(narrowPath, ImageFormat.Png);
+                files.Add(narrowPath);
+            }
+            popup.Size = new Size((int)(380 * f), (int)(260 * f));
+            popup.SetView(true);
             var path = Path.Combine(output, $"history-{(empty ? "empty" : "samples")}-{theme}-{dpi}.png");
             using var bitmap = popup.RenderPreview(); bitmap.Save(path, ImageFormat.Png); files.Add(path);
             if (!empty)

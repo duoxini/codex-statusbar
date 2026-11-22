@@ -1,6 +1,6 @@
 namespace CodexStatusbar;
 
-internal sealed record TpsHistoryPoint(DateTime AtUtc, double Tps);
+internal sealed record TpsHistoryPoint(DateTime AtUtc, double Tps, double? FirstTokenMs = null);
 
 /// <summary>In-memory, bounded history for the root response and its child agents.</summary>
 internal sealed class TpsHistoryStore
@@ -27,11 +27,18 @@ internal sealed class TpsHistoryStore
         // across cloud and local routes for the same conversation.
         var session = snapshot.ThreadId;
         var cloud = snapshot.Source == "cloud-ipc";
-        Add((session, snapshot.ThreadId), cloud ? null : snapshot.SpeedSample ?? snapshot.RecentSpeedSample,
+        var rootSample = cloud ? null : snapshot.SpeedSample ?? snapshot.RecentSpeedSample;
+        // TTFT arrives on turn completion. Associate it with the sampled response only
+        // through the turn ID, including when the same response was seen before completion.
+        var firstTokenMs = rootSample is { TurnId: { Length: > 0 } turn } && turn == snapshot.TurnId
+            && (rootSample.RootTurnId is null || rootSample.RootTurnId == turn)
+            && snapshot.TtftMs is { } latency && double.IsFinite(latency) && latency >= 0
+                ? latency : (double?)null;
+        Add((session, snapshot.ThreadId), rootSample,
             cloud ? snapshot.ProseTps : snapshot.Tps, snapshot.Streaming,
             cloud ? false : snapshot.TpsHeld, snapshot.UpdatedAtUtc,
             snapshot.OutputTokens, snapshot.ProseOutputTokens, snapshot.TurnId,
-            snapshot.ProseMessageId, now, isRoot: true);
+            snapshot.ProseMessageId, now, isRoot: true, firstTokenMs);
 
         if (snapshot.AgentSpeeds is null) return;
         foreach (var agent in snapshot.AgentSpeeds)
@@ -51,7 +58,7 @@ internal sealed class TpsHistoryStore
 
     private void Add((string Session, string Agent) key, LocalSpeedSample? sample,
         double? rate, bool streaming, bool held, DateTime updatedAt, long output, long prose,
-        string? turnId, string? messageId, DateTime now, bool isRoot)
+        string? turnId, string? messageId, DateTime now, bool isRoot, double? firstTokenMs = null)
     {
         if (!_series.TryGetValue(key, out var series))
         {
@@ -67,9 +74,16 @@ internal sealed class TpsHistoryStore
         {
             if (sample.ElapsedMs <= 0 || !IsFresh(sample.MeasuredUtc, now)) return;
             var sampleKey = sample.ResponseId + "\0" + sample.MeasuredUtc.Ticks;
-            if (series.SampleKey == sampleKey) return;
+            if (series.SampleKey == sampleKey)
+            {
+                if (firstTokenMs is not null && series.Points.LastOrDefault() is { } last
+                    && last.AtUtc == RoundToSecond(sample.MeasuredUtc) && last.Tps == sample.Tps
+                    && last.FirstTokenMs != firstTokenMs)
+                    series.Points[^1] = last with { FirstTokenMs = firstTokenMs };
+                return;
+            }
             series.SampleKey = sampleKey;
-            AddPoint(series, sample.MeasuredUtc, sample.Tps, now);
+            AddPoint(series, sample.MeasuredUtc, sample.Tps, now, firstTokenMs);
             return;
         }
 
@@ -94,14 +108,20 @@ internal sealed class TpsHistoryStore
         return utc >= current - Retention && utc <= current;
     }
 
-    private static void AddPoint(Series series, DateTime at, double rate, DateTime now)
+    private static DateTime RoundToSecond(DateTime at)
+    {
+        var utc = at.ToUniversalTime();
+        return new DateTime(utc.Ticks - utc.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+    }
+
+    private static void AddPoint(Series series, DateTime at, double rate, DateTime now, double? firstTokenMs = null)
     {
         if (!double.IsFinite(rate) || rate <= 0 || !IsFresh(at, now)) return;
-        var utc = at.Kind == DateTimeKind.Utc ? at : at.ToUniversalTime();
-        var second = new DateTime(utc.Ticks - utc.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+        var second = RoundToSecond(at);
+        var point = new TpsHistoryPoint(second, rate, firstTokenMs);
         if (series.Points.Count > 0 && series.Points[^1].AtUtc == second)
-            series.Points[^1] = new(second, rate);
-        else series.Points.Add(new(second, rate));
+            series.Points[^1] = point;
+        else series.Points.Add(point);
         if (series.Points.Count > MaxPoints) series.Points.RemoveAt(0);
     }
 

@@ -103,7 +103,8 @@ internal static class ProbeRunner
                 Directory.CreateDirectory(args[3]);
                 var now = DateTime.UtcNow;
                 var history = new TpsHistoryStore(); history.Observe(result, now);
-                using var popup = new TpsHistoryPopup { Bounds = new Rectangle(0, 0, 380, 260) };
+                var bounds = TpsHistoryPopup.CalculateBounds(new Rectangle(0, 0, 100, 22), new Rectangle(0, 0, 600, 400), 1);
+                using var popup = new TpsHistoryPopup { Size = bounds.Size };
                 popup.UpdateContent("主代理 TPS", history.Read(result.ThreadId, result.ThreadId, now),
                     OverlayThemePalette.For(OverlayThemeKind.Light), 1, now);
                 using var bitmap = popup.RenderPreview();

@@ -11,8 +11,8 @@ internal static class AgentHoverTests
         var checks=new List<(string,bool)>();
         void Check(string name,bool passed)=>checks.Add((name,passed));
         var hover=new AgentHoverState();
-        Check("agent hover waits 300ms before opening", !hover.Sample(true,true,false,0) && !hover.Sample(true,true,false,299));
-        Check("agent hover opens after stable dwell",hover.Sample(true,true,false,300));
+        Check("metric hover waits 250ms before opening", !hover.Sample(true,true,false,0) && !hover.Sample(true,true,false,249));
+        Check("metric hover opens after stable dwell",hover.Sample(true,true,false,250));
         Check("agent panel stays open while entering it",hover.Sample(true,false,true,400));
         Check("agent leave grace crosses gap without flicker",hover.Sample(true,false,false,500) && hover.Sample(true,false,true,650));
         Check("agent panel closes after leaving both regions",hover.Sample(true,false,false,700) && !hover.Sample(true,false,false,920));

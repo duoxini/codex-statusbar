@@ -59,6 +59,26 @@ internal static class TpsHistoryTests
         Check("new root identity has an independent session series", store.Read("other-root", "other-root", Epoch.AddSeconds(8)).Count == 1
             && store.Read("root", "root", Epoch.AddSeconds(8)).Count == 1);
         Check("expired points are pruned on read", store.Read("root", "root", Epoch.AddMinutes(11)).Count == 0);
+
+        var latencyStore = new TpsHistoryStore();
+        var main = snapshot with { TurnId = "turn", SpeedSample = sample with { RootTurnId = "turn" } };
+        latencyStore.Observe(main, Epoch);
+        Check("response speed alone leaves first-token latency unknown",
+            latencyStore.Read("root", "root", Epoch).Single().FirstTokenMs is null);
+        latencyStore.Observe(main with { TtftMs = 600, Streaming = false }, Epoch.AddSeconds(1));
+        Check("matching turn completion fills TTFT on the same sample without adding a point",
+            latencyStore.Read("root", "root", Epoch.AddSeconds(1)) is [{ FirstTokenMs: 600, Tps: 100 }]);
+        latencyStore.Observe(main with { TurnId = "following", TtftMs = 100,
+            SpeedSample = null, RecentSpeedSample = main.SpeedSample }, Epoch.AddSeconds(2));
+        Check("TTFT from another turn is not applied to a retained response sample",
+            latencyStore.Read("root", "root", Epoch.AddSeconds(2)) is [{ FirstTokenMs: 600 }]);
+        var unverifiable = main with { ThreadId = "separate", TurnId = null, TtftMs = 400 };
+        latencyStore.Observe(unverifiable, Epoch.AddSeconds(2));
+        Check("matching turn identity is required to display first-token latency",
+            latencyStore.Read("separate", "separate", Epoch.AddSeconds(2)) is [{ FirstTokenMs: null }]);
+        latencyStore.Observe(cloud with { TtftMs = 123 }, Epoch.AddSeconds(4));
+        Check("cloud TPS does not borrow a local first-token delay",
+            latencyStore.Read("cloud", "cloud", Epoch.AddSeconds(4)) is [{ FirstTokenMs: null }]);
         return checks;
     }
 }
