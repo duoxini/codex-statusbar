@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <None Include="../../LICENSE;../../LICENSE-codex-token-overlay;../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -12,7 +15,7 @@
     <AssemblyVersion>1.0.20.0</AssemblyVersion>
     <FileVersion>1.0.20.0</FileVersion>
     <Product>CodexStatusbar</Product>
-    <Copyright>MIT licensed</Copyright>
+    <Copyright>CodexStatusbar contributors, see LICENSE</Copyright>
     <!--
       The informational version is the release version and nothing else. The SDK otherwise appends
       "+<commit>" from the working tree, which makes every rebuild of the same source report a
@@ -23,7 +26,7 @@
     <Authors>soleillevant0125; CodexStatusbar contributors</Authors>
     <Description>A Windows desktop companion with conversation metrics, quota and automatic reconnect for Codex Desktop.</Description>
     <RepositoryUrl>https://github.com/duoxini/codex-statusbar</RepositoryUrl>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
     <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(RuntimeIdentifier)' != ''">true</IncludeNativeLibrariesForSelfExtract>

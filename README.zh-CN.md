@@ -46,4 +46,4 @@ pwsh -File build.ps1
 
 本项目基于 [dongyue-19/codex-statusbar](https://github.com/dongyue-19/codex-statusbar) 演进，保留早期 [codex-token-overlay](https://github.com/soleillevant0125/codex-token-overlay) 的来源和许可。TPS 概览的设计参考了 [Antigrative Dashboard](https://github.com/ATtacK030130/antigrative-dashboard)。
 
-项目代码采用 [MIT 许可证](LICENSE)。原始组件的许可和素材权属见 [原始覆盖层许可证](LICENSE-codex-token-overlay) 与 [第三方声明](THIRD-PARTY-NOTICES.md)。
+本分支中由 duoxini 有权授权的原创新增和修改部分采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条排除 Anthropic 等主体，保留独立用户自行选择工具的权利。上游代码继续适用 MIT。原始组件的许可和素材权属见 [原始覆盖层许可证](LICENSE-codex-token-overlay) 与 [第三方声明](THIRD-PARTY-NOTICES.md)。

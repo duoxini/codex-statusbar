@@ -46,4 +46,4 @@ The script runs the self-tests and writes a self-contained `dist\CodexStatusbar.
 
 This project builds on [dongyue-19/codex-statusbar](https://github.com/dongyue-19/codex-statusbar) and retains attribution to [codex-token-overlay](https://github.com/soleillevant0125/codex-token-overlay). The TPS overview takes design inspiration from [Antigrative Dashboard](https://github.com/ATtacK030130/antigrative-dashboard).
 
-Project code is available under the [MIT License](LICENSE). See the [original overlay license](LICENSE-codex-token-overlay) and [third-party notices](THIRD-PARTY-NOTICES.md) for the relevant attributions and asset rights.
+Original contributions controlled by duoxini are licensed under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and preserves independent users’ choice of tools. Upstream code remains under MIT. See the [original overlay license](LICENSE-codex-token-overlay) and [third-party notices](THIRD-PARTY-NOTICES.md) for the relevant attributions and asset rights.
