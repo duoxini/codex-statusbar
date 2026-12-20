@@ -1,5 +1,7 @@
 # CodexStatusbar
 
+[![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
+
 **English** · [简体中文](README.zh-CN.md)
 
 A Windows status bar for Codex Desktop. See response speed, token usage, cache hits, context occupancy, and remaining account limits next to the conversation title.

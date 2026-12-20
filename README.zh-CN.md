@@ -1,5 +1,7 @@
 # CodexStatusbar
 
+[![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
+
 [English](README.md) · **简体中文**
 
 面向 Windows Codex Desktop 的会话状态栏。在会话标题旁查看响应速度、Token 用量、缓存命中率、上下文占用和账号剩余额度。
